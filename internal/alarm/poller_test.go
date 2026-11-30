@@ -47,16 +47,19 @@ func (c *bubbleClock) After(d time.Duration) <-chan time.Time { return time.Afte
 
 // fakeSource answers each read with the next result. After the last result,
 // it repeats the last one. With stuckFirst, the first read takes no result
-// and does not answer until it is stopped.
+// and does not answer until it is stopped. With takes, each read takes that
+// long and ignores a stop.
 type fakeSource struct {
 	clock      Clock
 	stuckFirst bool
+	takes      time.Duration
 	results    []sourceResult
 	calls      []sourceCall
 }
 
 func (s *fakeSource) Events(ctx context.Context, calendars []string, from, to time.Time) ([]calendar.Event, error) {
 	s.calls = append(s.calls, sourceCall{at: s.clock.Now(), calendars: calendars, from: from, to: to})
+	time.Sleep(s.takes)
 	n := len(s.calls)
 	if s.stuckFirst {
 		if n == 1 {
@@ -291,6 +294,25 @@ func TestPollerKeepsIntervalAfterStuckRead(t *testing.T) {
 	}
 	if got := p.Events(); len(got) != 1 {
 		t.Errorf("Events = %+v, want the event of the second read", got)
+	}
+}
+
+func TestPollerKeepsIntervalWithSlowRead(t *testing.T) {
+	src := &fakeSource{takes: 5 * time.Minute, results: []sourceResult{{}}}
+	_, lines := runPoller(t, at(14, 5, 0, 0), at(14, 5, 40, 0), calendarEvery(15*time.Minute), src)
+	checkReads(t, src, []time.Time{at(14, 5, 0, 0), at(14, 5, 15, 0), at(14, 5, 30, 0)})
+	if len(lines) != 0 {
+		t.Errorf("log = %+v, want none", lines)
+	}
+}
+
+func TestPollerStartsNoReadAfterStop(t *testing.T) {
+	// The read returns after the stop and after the interval. select picks a
+	// ready case at random, so one run alone could pass by chance.
+	for range 50 {
+		src := &fakeSource{takes: 16 * time.Minute, results: []sourceResult{{}}}
+		runPoller(t, at(14, 5, 0, 0), at(14, 5, 5, 0), calendarEvery(15*time.Minute), src)
+		checkReads(t, src, []time.Time{at(14, 5, 0, 0)})
 	}
 }
 

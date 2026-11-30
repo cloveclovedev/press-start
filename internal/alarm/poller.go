@@ -37,12 +37,12 @@ func (p *Poller) Events() []calendar.Event {
 
 // Run reads the calendar right away, then again after each read interval of
 // the settings, until ctx ends. Each read asks for the events of today and
-// tomorrow. A failed read keeps the last events and is recorded. Every
-// failure waits the normal interval, also an expired token, because a quick
-// retry does not fix it. The interval runs from the start of a read, and a
+// tomorrow. A failed read keeps the last events and is recorded. The
+// interval runs from the start of one read to the start of the next, and a
 // read that takes longer than the interval is stopped, so the reads keep
-// their interval also when one is stuck. Run returns ctx.Err(), or an error
-// right away when Location is missing.
+// their interval also when one is stuck. No failure starts a read earlier
+// than that, also not an expired token, because a quick retry does not fix
+// it. Run returns ctx.Err(), or an error right away when Location is missing.
 func (p *Poller) Run(ctx context.Context) error {
 	if p.Location == nil {
 		return errors.New("alarm: the poller has no location")
@@ -55,6 +55,10 @@ func (p *Poller) Run(ctx context.Context) error {
 		}
 		next := p.Clock.After(interval)
 		p.read(ctx, c.Calendars, interval)
+		// After a long read, next can be ready too, and select could take it.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

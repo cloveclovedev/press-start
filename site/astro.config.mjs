@@ -31,7 +31,7 @@ export default defineConfig({
       title: siteName(settings, root),
       locales: { root: { label: "日本語", lang: "ja" } },
       sidebar: [{ label: "ダッシュボード", link: "/dashboard/" }, ...sidebar(settings, root)],
-      customCss: ["./src/requirements.css", "./src/custom.css"],
+      customCss: ["./src/requirements.css"],
       head: [{ tag: "script", content: diagramScript }],
     }),
   ],

@@ -22,7 +22,7 @@ Status: Approved
 
 ### サイトはcumin-traceのものをそのまま使う
 
-`site/`は`cumin-trace init`が書いたファイルである。足したのは、本文と表を詰めるスタイルシート`site/src/custom.css`と、それを読ませる`site/astro.config.mjs`の1行だけである。
+`site/`は`cumin-trace init`が書いたファイルで、手を入れていない。
 
 - 理由: 要件のIDへのリンク、図の表示、要件の進み具合のページを、自分で作らずに済む。cumin-traceのバージョンを上げるときに、ファイルを入れ替えるだけで済む。
 - 理由: 見た目を、同じ家のサーバーから配るほかのサイトとそろえる。

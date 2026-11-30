@@ -129,6 +129,13 @@ func TestNewTrimsWhiteSpace(t *testing.T) {
 	}
 }
 
+func TestBothURLsHaveTheSameCleanPath(t *testing.T) {
+	c := newClient(t, "https://hc-ping.com//a//")
+	if want := "https://hc-ping.com/a"; c.successURL != want || c.failURL != want+"/fail" {
+		t.Errorf("URLs = %q and %q, want %q and %q", c.successURL, c.failURL, want, want+"/fail")
+	}
+}
+
 func TestRedirectIsAnError(t *testing.T) {
 	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
 		var followed atomic.Bool

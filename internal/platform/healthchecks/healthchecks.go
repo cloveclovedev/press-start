@@ -41,6 +41,8 @@ func New(pingURL string) (*Client, error) {
 		// The text of a parse error quotes parts of the URL.
 		return nil, errors.New("healthchecks: the ping URL is not an absolute HTTP URL with a path")
 	}
+	// JoinPath cleans the path, so that both URLs have the same base.
+	u = u.JoinPath()
 	u.Path = strings.TrimSuffix(u.Path, "/")
 	u.RawPath = strings.TrimSuffix(u.RawPath, "/")
 	return &Client{

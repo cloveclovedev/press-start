@@ -9,7 +9,7 @@ press-startで使う技術と、それを選んだ理由を書く。具体的な
 図の元ファイル: [technology.puml](technology.puml)
 
 - 家のpress-startは、家のサーバーで常駐する1つのサービスである。起床時刻を決め、起床の流れを進め、音を鳴らす
-- Withings通知受信ワーカーは、家の外（Cloudflareに置く。Withingsからの通知を受けて溜め、家のpress-startが取りに来るのを待つ
+- Withings通知受信ワーカーは、家の外（Cloudflare）に置く。Withingsからの通知を受けて溜め、家のpress-startが取りに来るのを待つ
 - 家のpress-startが外へ出す接続は、すべて家から外向きである。インターネットから家へ入る接続はない
 
 ## 使う技術

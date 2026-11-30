@@ -61,11 +61,13 @@ type notification struct {
 }
 
 // fakeNotifier records each notification at the time of the clock. With
-// block set, it waits until the test ends.
+// block set, it waits until the test ends. It calls onSend, when set, for
+// each notification.
 type fakeNotifier struct {
 	clock   *fakeClock
 	err     error
 	block   bool
+	onSend  func()
 	entered chan struct{}
 	release chan struct{}
 
@@ -85,6 +87,9 @@ func (n *fakeNotifier) notify(x notification) error {
 	n.mu.Lock()
 	n.sent = append(n.sent, x)
 	n.mu.Unlock()
+	if n.onSend != nil {
+		n.onSend()
+	}
 	if n.block {
 		n.entered <- struct{}{}
 		<-n.release
@@ -385,4 +390,22 @@ func TestIntervalIsAtLeastTheGap(t *testing.T) {
 			f.wantSent(success(0), success(12*time.Second))
 		})
 	}
+}
+
+func TestNothingIsSentAfterTheStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	n := &fakeNotifier{}
+	f := newFixture(t, n)
+	close(f.clock.stop)
+	// The service stops during the first notification, and the next one is
+	// due when Run continues.
+	n.onSend = func() {
+		cancel()
+		f.clock.advance(5 * time.Minute)
+	}
+	if err := f.monitor.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Run = %v, want context.Canceled", err)
+	}
+	f.wantSent(success(0))
 }

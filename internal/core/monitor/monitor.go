@@ -132,6 +132,10 @@ func (m *Monitor) Run(ctx context.Context) error {
 		}
 		now := m.clock.Now()
 		if !now.Before(next) {
+			// A stop of the service is no failure to notify.
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			m.send(ctx)
 			last = now
 			continue

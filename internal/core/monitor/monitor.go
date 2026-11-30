@@ -114,9 +114,10 @@ func (m *Monitor) markPending() {
 // Run sends the current state right after it starts, then after each
 // interval of the settings. It sends a change that Fail or Clear asks for
 // at once, but never sooner than settings.MinMonitorGap after the last
-// notification, so that the monitor takes every notification. It reads the
-// settings at each wait, so a changed interval is used without a restart.
-// Run returns ctx.Err().
+// notification, so that the monitor takes every notification. Run
+// reads the settings at each wait, and no wait
+// is longer than the gap, so a changed interval is used without a restart and
+// without waiting for the end of the old one. Run returns ctx.Err().
 func (m *Monitor) Run(ctx context.Context) error {
 	last := m.clock.Now()
 	m.send(ctx)
@@ -139,7 +140,7 @@ func (m *Monitor) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-m.changed:
-		case <-m.clock.After(next.Sub(now)):
+		case <-m.clock.After(min(next.Sub(now), settings.MinMonitorGap)):
 		}
 	}
 }

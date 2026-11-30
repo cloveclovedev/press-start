@@ -203,6 +203,17 @@ func (f *fixture) fire(w wait) {
 	w.ch <- f.clock.advance(w.d)
 }
 
+// pass ends the wait w and the waits after it until d passed. It returns the
+// wait that follows.
+func (f *fixture) pass(w wait, d time.Duration) wait {
+	f.t.Helper()
+	for end := f.clock.Now().Add(d); f.clock.Now().Before(end); {
+		f.fire(w)
+		w = f.nextWait()
+	}
+	return w
+}
+
 func (f *fixture) wantSent(want ...notification) {
 	f.t.Helper()
 	got := f.notifier.notifications()
@@ -227,16 +238,16 @@ func failure(after time.Duration, body string) notification {
 func TestFailAndLastClearEachSendOnce(t *testing.T) {
 	f := newFixture(t, &fakeNotifier{})
 	f.run()
-	f.wantWait(5 * time.Minute)
+	f.wantWait(12 * time.Second)
 
 	f.clock.advance(time.Minute)
 	f.monitor.Fail("calendar read failed")
-	f.wantWait(5 * time.Minute)
+	f.wantWait(12 * time.Second)
 	f.monitor.Fail("calendar read failed")
 
 	f.clock.advance(time.Minute)
 	f.monitor.Clear("calendar read failed")
-	f.wantWait(5 * time.Minute)
+	f.wantWait(12 * time.Second)
 
 	f.wantSent(
 		success(0),
@@ -251,20 +262,17 @@ func TestRegularNotificationSendsTheCurrentState(t *testing.T) {
 	f.monitor.Fail("alarm sound failed")
 	f.run()
 
-	w := f.wantWait(5 * time.Minute)
-	f.fire(w)
-	w = f.wantWait(5 * time.Minute)
+	w := f.wantWait(12 * time.Second)
+	w = f.pass(w, 5*time.Minute)
 
 	// The list shrinks, but a failure still lasts, so nothing is sent now.
 	f.monitor.Clear("alarm sound failed")
-	f.fire(w)
-	f.wantWait(5 * time.Minute)
+	f.pass(w, 5*time.Minute)
 
 	f.clock.advance(time.Minute)
 	f.monitor.Clear("settings file unreadable")
-	w = f.wantWait(5 * time.Minute)
-	f.fire(w)
-	f.wantWait(5 * time.Minute)
+	w = f.wantWait(12 * time.Second)
+	f.pass(w, 5*time.Minute)
 
 	f.wantSent(
 		failure(0, "alarm sound failed\nsettings file unreadable"),
@@ -278,7 +286,7 @@ func TestRegularNotificationSendsTheCurrentState(t *testing.T) {
 func TestChangesInsideTheGapSendOnceAtItsEnd(t *testing.T) {
 	f := newFixture(t, &fakeNotifier{})
 	f.run()
-	f.wantWait(5 * time.Minute)
+	f.wantWait(12 * time.Second)
 
 	f.clock.advance(3 * time.Second)
 	f.monitor.Fail("calendar read failed")
@@ -288,7 +296,7 @@ func TestChangesInsideTheGapSendOnceAtItsEnd(t *testing.T) {
 	f.monitor.Fail("alarm sound failed")
 	w := f.wantWait(5 * time.Second)
 	f.fire(w)
-	f.wantWait(5 * time.Minute)
+	f.wantWait(12 * time.Second)
 
 	f.wantSent(
 		success(0),
@@ -326,28 +334,42 @@ func TestReportDoesNotWaitForTheNotifier(t *testing.T) {
 func TestNotifierErrorIsRecorded(t *testing.T) {
 	f := newFixture(t, &fakeNotifier{err: errors.New("monitor does not answer")})
 	f.run()
-	w := f.wantWait(5 * time.Minute)
+	w := f.wantWait(12 * time.Second)
 
 	log := f.log.String()
 	if !strings.Contains(log, `"msg":"monitor notify failed"`) || !strings.Contains(log, `"error":"monitor does not answer"`) {
 		t.Errorf("log = %s, want monitor notify failed with the error", log)
 	}
 
-	f.fire(w)
-	f.wantWait(5 * time.Minute)
+	f.pass(w, 5*time.Minute)
 	f.wantSent(success(0), success(5*time.Minute))
 }
 
 func TestChangedIntervalChangesTheWait(t *testing.T) {
 	f := newFixture(t, &fakeNotifier{})
 	f.run()
-	w := f.wantWait(5 * time.Minute)
+	w := f.wantWait(12 * time.Second)
 
+	w = f.pass(w, 5*time.Minute)
 	f.source.set(time.Minute)
-	f.fire(w)
-	w = f.wantWait(time.Minute)
-	f.fire(w)
-	f.wantWait(time.Minute)
+	f.pass(w, 2*time.Minute)
 
-	f.wantSent(success(0), success(5*time.Minute), success(6*time.Minute))
+	f.wantSent(success(0), success(5*time.Minute), success(6*time.Minute), success(7*time.Minute))
+}
+
+func TestShorterIntervalTakesEffectDuringAWait(t *testing.T) {
+	f := newFixture(t, &fakeNotifier{})
+	f.source.set(time.Hour)
+	f.run()
+	w := f.wantWait(12 * time.Second)
+
+	w = f.pass(w, 5*time.Minute)
+	f.wantSent(success(0))
+
+	// Run already waits. It sends when this wait of 12s ends.
+	f.source.set(time.Minute)
+	w = f.pass(w, 12*time.Second)
+	f.pass(w, time.Minute)
+
+	f.wantSent(success(0), success(5*time.Minute+12*time.Second), success(6*time.Minute+12*time.Second))
 }

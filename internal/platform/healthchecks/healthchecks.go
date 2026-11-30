@@ -32,13 +32,14 @@ type Client struct {
 }
 
 // New returns a Client for the check of pingURL, such as
-// "https://hc-ping.com/<uuid>". It returns an error when pingURL is not an
-// absolute HTTP URL.
+// "https://hc-ping.com/<uuid>". White space around pingURL does not count, because
+// a secret file can end with a newline. New returns an error when pingURL is
+// not an absolute HTTP URL with a path.
 func New(pingURL string) (*Client, error) {
-	u, err := url.Parse(pingURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	u, err := url.Parse(strings.TrimSpace(pingURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || strings.Trim(u.Path, "/") == "" {
 		// The text of a parse error quotes parts of the URL.
-		return nil, errors.New("healthchecks: the ping URL is not an absolute HTTP URL")
+		return nil, errors.New("healthchecks: the ping URL is not an absolute HTTP URL with a path")
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/")
 	u.RawPath = strings.TrimSuffix(u.RawPath, "/")

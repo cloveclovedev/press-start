@@ -105,6 +105,9 @@ func TestNewRejectsAnInvalidURLWithoutItsText(t *testing.T) {
 		"secret-key",
 		"secret-key://hc-ping.com/x",
 		"https:///secret-key",
+		"https://:80/secret-key",
+		"https://hc-ping.com",
+		"https://hc-ping.com/",
 		"https://hc-ping.com/%zzsecret-key",
 		"https://hc-ping.com:secret-key/",
 	} {
@@ -116,6 +119,13 @@ func TestNewRejectsAnInvalidURLWithoutItsText(t *testing.T) {
 		if strings.Contains(err.Error(), "secret-key") || strings.Contains(err.Error(), "%zz") {
 			t.Errorf("New(%q): error %q holds text of the URL", pingURL, err)
 		}
+	}
+}
+
+func TestNewTrimsWhiteSpace(t *testing.T) {
+	c := newClient(t, " https://hc-ping.com"+key+" \n")
+	if want := "https://hc-ping.com" + key; c.successURL != want {
+		t.Errorf("success URL = %q, want %q", c.successURL, want)
 	}
 }
 

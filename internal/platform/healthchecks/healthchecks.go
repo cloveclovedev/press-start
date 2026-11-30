@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -89,12 +90,21 @@ func (c *Client) send(ctx context.Context, name, method, target, body string) er
 	return nil
 }
 
-// withoutURL returns the cause of a *url.Error, because the text of a
-// *url.Error holds the URL.
+// withoutURL returns the cause of a network error, because the text of a
+// *url.Error holds the URL, and the text of a *net.OpError or a *net.DNSError
+// holds the address or the name of the host.
 func withoutURL(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
-		return ue.Err
+		err = ue.Err
+	}
+	var oe *net.OpError
+	if errors.As(err, &oe) {
+		err = oe.Err
+	}
+	var de *net.DNSError
+	if errors.As(err, &de) {
+		err = errors.New(de.Err)
 	}
 	return err
 }

@@ -3,8 +3,10 @@ package healthchecks
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -191,9 +193,18 @@ func TestUnreachableServerErrorHasNoURL(t *testing.T) {
 	if err == nil {
 		t.Fatal("got nil error from a closed server")
 	}
-	for _, text := range []string{key, srv.URL} {
+	for _, text := range []string{key, srv.URL, srv.Listener.Addr().String()} {
 		if strings.Contains(err.Error(), text) {
 			t.Errorf("error %q holds %q", err, text)
 		}
+	}
+}
+
+func TestUnresolvedHostErrorHasNoHost(t *testing.T) {
+	err := withoutURL(&url.Error{Op: "Get", URL: "https://example.invalid" + key, Err: &net.OpError{
+		Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "example.invalid", Server: "192.0.2.1:53"},
+	}})
+	if err.Error() != "no such host" {
+		t.Errorf("error = %q, want %q", err, "no such host")
 	}
 }

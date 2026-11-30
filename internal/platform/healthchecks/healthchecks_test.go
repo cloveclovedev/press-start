@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -110,6 +111,30 @@ func TestNewRejectsAnInvalidURLWithoutItsText(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "secret-key") || strings.Contains(err.Error(), "%zz") {
 			t.Errorf("New(%q): error %q holds text of the URL", pingURL, err)
+		}
+	}
+}
+
+func TestRedirectIsAnError(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
+		var followed atomic.Bool
+		mux := http.NewServeMux()
+		mux.HandleFunc("/elsewhere", func(http.ResponseWriter, *http.Request) { followed.Store(true) })
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/elsewhere", status)
+		})
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+
+		c := newClient(t, srv.URL+key)
+		if err := c.Success(context.Background()); err == nil {
+			t.Errorf("Success: got nil error for status %d", status)
+		}
+		if err := c.Fail(context.Background(), "x"); err == nil {
+			t.Errorf("Fail: got nil error for status %d", status)
+		}
+		if followed.Load() {
+			t.Errorf("the client followed a redirect of status %d", status)
 		}
 	}
 }

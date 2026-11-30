@@ -46,7 +46,13 @@ func New(pingURL string) (*Client, error) {
 		// A query string stays after the path.
 		failURL: u.JoinPath("fail").String(),
 		timeout: Timeout,
-		http:    http.DefaultClient,
+		http: &http.Client{
+			// A redirect does not reach the check, so it must not become a
+			// success. The client returns the 3xx answer itself.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}, nil
 }
 

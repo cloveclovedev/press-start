@@ -19,7 +19,7 @@ All documents are in Japanese under `docs/ja/`. Start at `docs/ja/index.md`
 and read every document that your task touches before you change code.
 
 - `docs/ja/requirements/overview.md` holds the goal, scope, and phases.
-- Each area (`alarm/`, `brief/`, `bed/`, `deploy/`) has its requirements page.
+- Each area (`alarm/`, `brief/`, `bed/`, `deploy/`, `docs/`) has its requirements page.
 - `docs/ja/requirements/technology.md` names each technology and why.
 - `docs/ja/requirements/backlog.md` lists what is out of scope for now. Do not
   build those things.

@@ -77,11 +77,5 @@ func (p *Poller) read(ctx context.Context, calendars []string, timeout time.Dura
 
 // record logs msg at the time of the Clock.
 func (p *Poller) record(ctx context.Context, level slog.Level, msg string, args ...any) {
-	h := p.Logger.Handler()
-	if !h.Enabled(ctx, level) {
-		return
-	}
-	r := slog.NewRecord(p.Clock.Now(), level, msg, 0)
-	r.Add(args...)
-	_ = h.Handle(ctx, r)
+	record(ctx, p.Clock, p.Logger, level, msg, args...)
 }

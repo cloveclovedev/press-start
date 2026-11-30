@@ -2,11 +2,13 @@ package healthchecks
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -200,11 +202,47 @@ func TestUnreachableServerErrorHasNoURL(t *testing.T) {
 	}
 }
 
-func TestUnresolvedHostErrorHasNoHost(t *testing.T) {
-	err := withoutURL(&url.Error{Op: "Get", URL: "https://example.invalid" + key, Err: &net.OpError{
-		Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "example.invalid", Server: "192.0.2.1:53"},
-	}})
-	if err.Error() != "no such host" {
-		t.Errorf("error = %q, want %q", err, "no such host")
+func TestBadLocationErrorHasNoURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "https://example.invalid"+r.URL.Path+"/%zz")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(srv.Close)
+	err := newClient(t, srv.URL+key).Success(context.Background())
+	if err == nil {
+		t.Fatal("got nil error for a bad Location")
+	}
+	if strings.Contains(err.Error(), key) {
+		t.Errorf("error %q holds the key", err)
+	}
+}
+
+func TestWithoutURLKeepsNoTextOfTheError(t *testing.T) {
+	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("192.0.2.1:443: refused")}
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"DNS server that refuses", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{
+			Err: "read udp 192.0.2.1:54899->192.0.2.1:53: read: connection refused", Name: "example.invalid",
+		}}, "DNS lookup failed"},
+		{"proxy that refuses", &net.OpError{Op: "proxyconnect", Net: "tcp", Err: refused}, "connection failed"},
+		{"dial timeout", &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}, "timeout"},
+		{"other error", errors.New("x509: certificate is valid for example.com"), "request failed"},
+	} {
+		err := withoutURL(&url.Error{Op: "Get", URL: "https://example.invalid" + key, Err: tt.err})
+		if err.Error() != tt.want {
+			t.Errorf("%s: error = %q, want %q", tt.name, err, tt.want)
+		}
+	}
+}
+
+func TestWithoutURLKeepsTheContextErrors(t *testing.T) {
+	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+		err := withoutURL(&url.Error{Op: "Get", URL: "https://example.invalid" + key, Err: want})
+		if !errors.Is(err, want) {
+			t.Errorf("error = %v, want %v", err, want)
+		}
 	}
 }

@@ -90,21 +90,25 @@ func (c *Client) send(ctx context.Context, name, method, target, body string) er
 	return nil
 }
 
-// withoutURL returns the cause of a network error, because the text of a
-// *url.Error holds the URL, and the text of a *net.OpError or a *net.DNSError
-// holds the address or the name of the host.
+// withoutURL returns a fixed text for err. The texts of network errors hold
+// the URL, an address, a host name, or a part of the answer, and new forms of
+// them can appear, so no text of err stays. The errors of the context stay,
+// so that a caller can match them.
 func withoutURL(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		err = ue.Err
-	}
-	var oe *net.OpError
-	if errors.As(err, &oe) {
-		err = oe.Err
-	}
 	var de *net.DNSError
-	if errors.As(err, &de) {
-		err = errors.New(de.Err)
+	var oe *net.OpError
+	var ne net.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.As(err, &de):
+		return errors.New("DNS lookup failed")
+	case errors.As(err, &ne) && ne.Timeout():
+		return errors.New("timeout")
+	case errors.As(err, &oe):
+		return errors.New("connection failed")
 	}
-	return err
+	return errors.New("request failed")
 }

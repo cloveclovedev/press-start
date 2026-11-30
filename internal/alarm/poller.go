@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mkuri/press-start/internal/core/calendar"
+	"github.com/mkuri/press-start/internal/core/settings"
 )
 
 // Poller reads the calendar in its own goroutine and keeps the last events
@@ -38,17 +39,26 @@ func (p *Poller) Events() []calendar.Event {
 // the settings, until ctx ends. Each read asks for the events of today and
 // tomorrow. A failed read keeps the last events and is recorded. Every
 // failure waits the normal interval, also an expired token, because a quick
-// retry does not fix it. A read that takes longer than the interval is
-// stopped, so one stuck read does not stop the reads after it. Run returns
-// ctx.Err().
+// retry does not fix it. The interval runs from the start of a read, and a
+// read that takes longer than the interval is stopped, so the reads keep
+// their interval also when one is stuck. Run returns ctx.Err(), or an error
+// right away when Location is missing.
 func (p *Poller) Run(ctx context.Context) error {
+	if p.Location == nil {
+		return errors.New("alarm: the poller has no location")
+	}
 	for {
 		c := p.Settings.Current().Calendar
-		p.read(ctx, c.Calendars, c.ReadInterval)
+		interval := c.ReadInterval
+		if interval <= 0 {
+			interval = settings.DefaultReadInterval
+		}
+		next := p.Clock.After(interval)
+		p.read(ctx, c.Calendars, interval)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-p.Clock.After(c.ReadInterval):
+		case <-next:
 		}
 	}
 }

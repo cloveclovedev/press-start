@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mkuri/press-start/internal/core/calendar"
@@ -29,17 +30,42 @@ type sourceResult struct {
 	err    error
 }
 
-// fakeSource answers each read with the next result. After the last result,
-// it repeats the last one.
-type fakeSource struct {
-	clock   *fakeClock
-	results []sourceResult
-	calls   []sourceCall
+// bubbleClock tells the fake time of a synctest bubble, moved so that the
+// bubble begins at start. It moves also while a read is stuck, and the
+// timeout of a read runs on the same time.
+type bubbleClock struct {
+	start time.Time
+	base  time.Time
 }
 
-func (s *fakeSource) Events(_ context.Context, calendars []string, from, to time.Time) ([]calendar.Event, error) {
-	s.calls = append(s.calls, sourceCall{at: s.clock.now, calendars: calendars, from: from, to: to})
-	r := s.results[min(len(s.calls), len(s.results))-1]
+func newBubbleClock(start time.Time) *bubbleClock {
+	return &bubbleClock{start: start, base: time.Now()}
+}
+
+func (c *bubbleClock) Now() time.Time                         { return c.start.Add(time.Since(c.base)) }
+func (c *bubbleClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+
+// fakeSource answers each read with the next result. After the last result,
+// it repeats the last one. With stuckFirst, the first read takes no result
+// and does not answer until it is stopped.
+type fakeSource struct {
+	clock      Clock
+	stuckFirst bool
+	results    []sourceResult
+	calls      []sourceCall
+}
+
+func (s *fakeSource) Events(ctx context.Context, calendars []string, from, to time.Time) ([]calendar.Event, error) {
+	s.calls = append(s.calls, sourceCall{at: s.clock.Now(), calendars: calendars, from: from, to: to})
+	n := len(s.calls)
+	if s.stuckFirst {
+		if n == 1 {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		n--
+	}
+	r := s.results[min(n, len(s.results))-1]
 	return r.events, r.err
 }
 
@@ -64,26 +90,30 @@ type pollerLogLine struct {
 	TokenExpired bool   `json:"token_expired"`
 }
 
-// runPoller runs a Poller on a fake clock from start to end.
+// runPoller runs a Poller on the fake time of a bubble from start to end.
 func runPoller(t *testing.T, start, end time.Time, current func(now time.Time) settings.Calendar, src *fakeSource) (*Poller, []pollerLogLine) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	clock := &fakeClock{now: start, end: end, cancel: cancel}
-	src.clock = clock
+	var p *Poller
 	var log bytes.Buffer
-	p := &Poller{
-		Clock: clock,
-		Settings: sourceFunc(func() settings.Settings {
-			return settings.Settings{Calendar: current(clock.now)}
-		}),
-		Source:   src,
-		Logger:   slog.New(slog.NewJSONHandler(&log, nil)),
-		Location: tokyo,
-	}
-	if err := p.Run(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Run = %v, want %v", err, context.Canceled)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(end.Sub(start), cancel)
+		clock := newBubbleClock(start)
+		src.clock = clock
+		p = &Poller{
+			Clock: clock,
+			Settings: sourceFunc(func() settings.Settings {
+				return settings.Settings{Calendar: current(clock.Now())}
+			}),
+			Source:   src,
+			Logger:   slog.New(slog.NewJSONHandler(&log, nil)),
+			Location: tokyo,
+		}
+		if err := p.Run(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run = %v, want %v", err, context.Canceled)
+		}
+	})
 	var lines []pollerLogLine
 	sc := bufio.NewScanner(&log)
 	for sc.Scan() {
@@ -99,6 +129,17 @@ func runPoller(t *testing.T, start, end time.Time, current func(now time.Time) s
 func calendarEvery(interval time.Duration) func(time.Time) settings.Calendar {
 	return func(time.Time) settings.Calendar {
 		return settings.Calendar{LeadTime: 10 * time.Minute, ReadInterval: interval}
+	}
+}
+
+func checkReads(t *testing.T, src *fakeSource, want []time.Time) {
+	t.Helper()
+	var got []time.Time
+	for _, c := range src.calls {
+		got = append(got, c.at)
+	}
+	if !slices.EqualFunc(got, want, time.Time.Equal) {
+		t.Errorf("reads at %v, want %v", got, want)
 	}
 }
 
@@ -149,14 +190,8 @@ func TestPollerExpiredTokenWaitsNormalInterval(t *testing.T) {
 	expired := sourceResult{err: fmt.Errorf("google: %w", calendar.ErrTokenExpired)}
 	src := &fakeSource{results: []sourceResult{expired}}
 	_, lines := runPoller(t, at(14, 5, 0, 0), at(14, 5, 40, 0), calendarEvery(15*time.Minute), src)
-	var got []time.Time
-	for _, c := range src.calls {
-		got = append(got, c.at)
-	}
 	want := []time.Time{at(14, 5, 0, 0), at(14, 5, 15, 0), at(14, 5, 30, 0)}
-	if !slices.EqualFunc(got, want, time.Time.Equal) {
-		t.Errorf("reads at %v, want %v", got, want)
-	}
+	checkReads(t, src, want)
 	if len(lines) != 3 {
 		t.Fatalf("log = %+v, want 3 lines", lines)
 	}
@@ -243,70 +278,44 @@ func TestPollerUsesChangedReadInterval(t *testing.T) {
 		}
 		return settings.Calendar{ReadInterval: 20 * time.Minute}
 	}, src)
-	var got []time.Time
-	for _, c := range src.calls {
-		got = append(got, c.at)
-	}
 	want := []time.Time{at(14, 5, 0, 0), at(14, 5, 15, 0), at(14, 5, 30, 0), at(14, 5, 50, 0), at(14, 6, 10, 0)}
-	if !slices.EqualFunc(got, want, time.Time.Equal) {
-		t.Errorf("reads at %v, want %v", got, want)
-	}
+	checkReads(t, src, want)
 }
 
-// stuckOnceSource does not answer the first read until the read is stopped.
-// It answers every later read.
-type stuckOnceSource struct {
-	clock *fakeClock
-	calls []time.Time
-}
-
-func (s *stuckOnceSource) Events(ctx context.Context, _ []string, _, _ time.Time) ([]calendar.Event, error) {
-	s.calls = append(s.calls, s.clock.now)
-	if len(s.calls) == 1 {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	return []calendar.Event{{Start: at(14, 7, 0, 0)}}, nil
-}
-
-func TestPollerStopsStuckRead(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	start := at(14, 5, 0, 0)
-	// The read timeout runs on real time, so the interval is short.
-	interval := 20 * time.Millisecond
-	clock := &fakeClock{now: start, end: start.Add(30 * time.Millisecond), cancel: cancel}
-	src := &stuckOnceSource{clock: clock}
-	var log bytes.Buffer
-	p := &Poller{
-		Clock: clock,
-		Settings: sourceFunc(func() settings.Settings {
-			return settings.Settings{Calendar: settings.Calendar{ReadInterval: interval}}
-		}),
-		Source:   src,
-		Logger:   slog.New(slog.NewJSONHandler(&log, nil)),
-		Location: tokyo,
-	}
-	if err := p.Run(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Run = %v, want %v", err, context.Canceled)
-	}
-	want := []time.Time{start, start.Add(interval)}
-	if !slices.EqualFunc(src.calls, want, time.Time.Equal) {
-		t.Errorf("reads at %v, want %v", src.calls, want)
-	}
-	var lines []pollerLogLine
-	sc := bufio.NewScanner(&log)
-	for sc.Scan() {
-		var l pollerLogLine
-		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
-			t.Fatalf("log line %q: %v", sc.Text(), err)
-		}
-		lines = append(lines, l)
-	}
+func TestPollerKeepsIntervalAfterStuckRead(t *testing.T) {
+	src := &fakeSource{stuckFirst: true, results: []sourceResult{{events: []calendar.Event{{Start: at(14, 7, 0, 0)}}}}}
+	p, lines := runPoller(t, at(14, 5, 0, 0), at(14, 5, 40, 0), calendarEvery(15*time.Minute), src)
+	checkReads(t, src, []time.Time{at(14, 5, 0, 0), at(14, 5, 15, 0), at(14, 5, 30, 0)})
 	if len(lines) != 1 || lines[0].Msg != "calendar read failed" || lines[0].Error != context.DeadlineExceeded.Error() {
 		t.Errorf("log = %+v, want one calendar read failed with %q", lines, context.DeadlineExceeded)
 	}
 	if got := p.Events(); len(got) != 1 {
 		t.Errorf("Events = %+v, want the event of the second read", got)
+	}
+}
+
+func TestPollerUsesDefaultReadInterval(t *testing.T) {
+	for _, interval := range []time.Duration{0, -time.Minute} {
+		t.Run(interval.String(), func(t *testing.T) {
+			src := &fakeSource{results: []sourceResult{{}}}
+			runPoller(t, at(14, 5, 0, 0), at(14, 5, 20, 0), calendarEvery(interval), src)
+			checkReads(t, src, []time.Time{at(14, 5, 0, 0), at(14, 5, 0, 0).Add(settings.DefaultReadInterval)})
+		})
+	}
+}
+
+func TestPollerNeedsLocation(t *testing.T) {
+	src := &fakeSource{results: []sourceResult{{}}, clock: stillClock{now: at(14, 5, 0, 0)}}
+	p := &Poller{
+		Clock:    src.clock,
+		Settings: sourceFunc(func() settings.Settings { return settings.Settings{} }),
+		Source:   src,
+		Logger:   slog.New(slog.DiscardHandler),
+	}
+	if err := p.Run(t.Context()); err == nil {
+		t.Error("Run: got no error")
+	}
+	if len(src.calls) != 0 {
+		t.Errorf("reads = %+v, want none", src.calls)
 	}
 }

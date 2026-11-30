@@ -26,6 +26,10 @@ const DefaultLeadTime = 10 * time.Minute
 // none.
 const DefaultReadInterval = 15 * time.Minute
 
+// MaxReadInterval is the longest read interval. A read covers today and
+// tomorrow, so a longer interval leaves days without a read.
+const MaxReadInterval = 24 * time.Hour
+
 // Settings holds the checked contents of the settings file.
 type Settings struct {
 	Alarm    Alarm
@@ -216,6 +220,9 @@ func Parse(data []byte) (Settings, error) {
 		}
 		if d <= 0 {
 			return Settings{}, fmt.Errorf("calendar.read_interval: %s is not more than 0", d)
+		}
+		if d > MaxReadInterval {
+			return Settings{}, fmt.Errorf("calendar.read_interval: %s is more than %s", d, MaxReadInterval)
 		}
 		c.ReadInterval = d
 	}

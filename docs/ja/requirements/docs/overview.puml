@@ -1,0 +1,15 @@
+@startuml overview
+title DOCS: serving the documentation site
+skinparam shadowing false
+skinparam componentStyle rectangle
+left to right direction
+
+actor "User" as user
+cloud "GitHub\n(main branch, build)" as gh
+node "Home server" {
+  [Documentation site\n(requirements, designs, progress)] as site
+}
+gh --> site : within one day of a change
+user --> site : tailnet only
+site ..> user : failure notice,\nprevious version stays
+@enduml

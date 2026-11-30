@@ -24,30 +24,41 @@ const Timeout = 10 * time.Second
 
 // Client sends pings to one check.
 type Client struct {
-	pingURL string
-	timeout time.Duration
-	http    *http.Client
+	successURL string
+	failURL    string
+	timeout    time.Duration
+	http       *http.Client
 }
 
 // New returns a Client for the check of pingURL, such as
-// "https://hc-ping.com/<uuid>".
-func New(pingURL string) *Client {
+// "https://hc-ping.com/<uuid>". It returns an error when pingURL is not an
+// absolute HTTP URL.
+func New(pingURL string) (*Client, error) {
+	u, err := url.Parse(pingURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		// The text of a parse error quotes parts of the URL.
+		return nil, errors.New("healthchecks: the ping URL is not an absolute HTTP URL")
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/")
+	u.RawPath = strings.TrimSuffix(u.RawPath, "/")
 	return &Client{
-		pingURL: strings.TrimSuffix(pingURL, "/"),
+		successURL: u.String(),
+		// A query string stays after the path.
+		failURL: u.JoinPath("fail").String(),
 		timeout: Timeout,
 		http:    http.DefaultClient,
-	}
+	}, nil
 }
 
 // Success tells Healthchecks.io that the service runs.
 func (c *Client) Success(ctx context.Context) error {
-	return c.send(ctx, "success", http.MethodGet, c.pingURL, "")
+	return c.send(ctx, "success", http.MethodGet, c.successURL, "")
 }
 
 // Fail tells Healthchecks.io that the service fails. Body is the text that
 // the check shows with the failure.
 func (c *Client) Fail(ctx context.Context, body string) error {
-	return c.send(ctx, "fail", http.MethodPost, c.pingURL+"/fail", body)
+	return c.send(ctx, "fail", http.MethodPost, c.failURL, body)
 }
 
 func (c *Client) send(ctx context.Context, name, method, target, body string) error {

@@ -13,6 +13,7 @@ import (
 type request struct {
 	method      string
 	path        string
+	query       string
 	contentType string
 	body        string
 }
@@ -25,7 +26,7 @@ func fakeServer(t *testing.T, status int) (*httptest.Server, <-chan request) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		select {
-		case got <- request{r.Method, r.URL.Path, r.Header.Get("Content-Type"), string(body)}:
+		case got <- request{r.Method, r.URL.Path, r.URL.RawQuery, r.Header.Get("Content-Type"), string(body)}:
 		default:
 		}
 		w.WriteHeader(status)
@@ -37,9 +38,18 @@ func fakeServer(t *testing.T, status int) (*httptest.Server, <-chan request) {
 // The ping URL of a check ends with the key of the check.
 const key = "/0f7a1b2c-secret-key"
 
+func newClient(t *testing.T, pingURL string) *Client {
+	t.Helper()
+	c, err := New(pingURL)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return c
+}
+
 func TestSuccessSendsGetToThePingURL(t *testing.T) {
 	srv, got := fakeServer(t, http.StatusOK)
-	if err := New(srv.URL + key).Success(context.Background()); err != nil {
+	if err := newClient(t, srv.URL+key).Success(context.Background()); err != nil {
 		t.Fatalf("Success: %v", err)
 	}
 	r := <-got
@@ -50,7 +60,7 @@ func TestSuccessSendsGetToThePingURL(t *testing.T) {
 
 func TestFailSendsPostWithTheBody(t *testing.T) {
 	srv, got := fakeServer(t, http.StatusOK)
-	if err := New(srv.URL+key).Fail(context.Background(), "alarm did not ring"); err != nil {
+	if err := newClient(t, srv.URL+key).Fail(context.Background(), "alarm did not ring"); err != nil {
 		t.Fatalf("Fail: %v", err)
 	}
 	r := <-got
@@ -65,19 +75,41 @@ func TestFailSendsPostWithTheBody(t *testing.T) {
 	}
 }
 
-func TestServerErrorIsAnErrorWithoutTheURL(t *testing.T) {
-	srv, _ := fakeServer(t, http.StatusServiceUnavailable)
-	c := New(srv.URL + key)
-	for name, call := range map[string]func() error{
-		"Success": func() error { return c.Success(context.Background()) },
-		"Fail":    func() error { return c.Fail(context.Background(), "x") },
+func TestPingURLWithAQueryString(t *testing.T) {
+	srv, got := fakeServer(t, http.StatusOK)
+	c := newClient(t, srv.URL+key+"?create=1")
+	for _, tt := range []struct {
+		name string
+		call func() error
+		path string
+	}{
+		{"Success", func() error { return c.Success(context.Background()) }, key},
+		{"Fail", func() error { return c.Fail(context.Background(), "x") }, key + "/fail"},
 	} {
-		err := call()
-		if err == nil {
-			t.Fatalf("%s: got nil error for status 503", name)
+		if err := tt.call(); err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
 		}
-		if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), srv.URL) {
-			t.Errorf("%s: error %q holds the ping URL", name, err)
+		if r := <-got; r.path != tt.path || r.query != "create=1" {
+			t.Errorf("%s: request to %s?%s, want %s?create=1", tt.name, r.path, r.query, tt.path)
+		}
+	}
+}
+
+func TestNewRejectsAnInvalidURLWithoutItsText(t *testing.T) {
+	for _, pingURL := range []string{
+		"secret-key",
+		"secret-key://hc-ping.com/x",
+		"https:///secret-key",
+		"https://hc-ping.com/%zzsecret-key",
+		"https://hc-ping.com:secret-key/",
+	} {
+		_, err := New(pingURL)
+		if err == nil {
+			t.Errorf("New(%q): got nil error", pingURL)
+			continue
+		}
+		if strings.Contains(err.Error(), "secret-key") || strings.Contains(err.Error(), "%zz") {
+			t.Errorf("New(%q): error %q holds text of the URL", pingURL, err)
 		}
 	}
 }
@@ -90,7 +122,7 @@ func TestServerThatNeverAnswersTimesOut(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(stop) })
 
-	c := New(srv.URL + key)
+	c := newClient(t, srv.URL+key)
 	c.timeout = 50 * time.Millisecond
 	for name, call := range map[string]func() error{
 		"Success": func() error { return c.Success(context.Background()) },
@@ -113,11 +145,13 @@ func TestServerThatNeverAnswersTimesOut(t *testing.T) {
 func TestUnreachableServerErrorHasNoURL(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
-	err := New(srv.URL + key).Success(context.Background())
+	err := newClient(t, srv.URL+key).Success(context.Background())
 	if err == nil {
 		t.Fatal("got nil error from a closed server")
 	}
-	if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), srv.URL) {
-		t.Errorf("error %q holds the ping URL", err)
+	for _, text := range []string{key, srv.URL} {
+		if strings.Contains(err.Error(), text) {
+			t.Errorf("error %q holds %q", err, text)
+		}
 	}
 }

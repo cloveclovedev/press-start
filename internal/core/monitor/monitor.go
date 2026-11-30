@@ -132,7 +132,8 @@ func (m *Monitor) Run(ctx context.Context) error {
 		}
 		now := m.clock.Now()
 		if !now.Before(next) {
-			// A stop of the service is no failure to notify.
+			// A send with a done context fails, and a normal stop must not
+			// record that as an error.
 			if err := ctx.Err(); err != nil {
 				return err
 			}

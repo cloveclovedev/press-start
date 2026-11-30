@@ -114,6 +114,23 @@ func TestNewRejectsAnInvalidURLWithoutItsText(t *testing.T) {
 	}
 }
 
+func TestServerErrorIsAnErrorWithoutTheURL(t *testing.T) {
+	srv, _ := fakeServer(t, http.StatusServiceUnavailable)
+	c := newClient(t, srv.URL+key)
+	for name, call := range map[string]func() error{
+		"Success": func() error { return c.Success(context.Background()) },
+		"Fail":    func() error { return c.Fail(context.Background(), "x") },
+	} {
+		err := call()
+		if err == nil {
+			t.Fatalf("%s: got nil error for status 503", name)
+		}
+		if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), srv.URL) {
+			t.Errorf("%s: error %q holds the ping URL", name, err)
+		}
+	}
+}
+
 func TestServerThatNeverAnswersTimesOut(t *testing.T) {
 	stop := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

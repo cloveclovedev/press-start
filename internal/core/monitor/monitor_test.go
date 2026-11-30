@@ -379,6 +379,21 @@ func TestShorterIntervalTakesEffectDuringAWait(t *testing.T) {
 	f.wantSent(success(0), success(5*time.Minute+12*time.Second), success(6*time.Minute+12*time.Second))
 }
 
+func TestLongerIntervalTakesEffectDuringAWait(t *testing.T) {
+	f := newFixture(t, &fakeNotifier{})
+	f.source.set(time.Minute)
+	f.run()
+	w := f.wantWait(12 * time.Second)
+
+	w = f.pass(w, 24*time.Second)
+	f.source.set(5 * time.Minute)
+	w = f.pass(w, 36*time.Second)
+	f.wantSent(success(0))
+
+	f.pass(w, 4*time.Minute)
+	f.wantSent(success(0), success(5*time.Minute))
+}
+
 func TestIntervalIsAtLeastTheGap(t *testing.T) {
 	for _, interval := range []time.Duration{0, -time.Minute, time.Second} {
 		t.Run(interval.String(), func(t *testing.T) {
@@ -401,6 +416,7 @@ func TestNothingIsSentAfterTheStop(t *testing.T) {
 	// The service stops during the first notification, and the next one is
 	// due when Run continues.
 	n.onSend = func() {
+		n.onSend = nil
 		cancel()
 		f.clock.advance(5 * time.Minute)
 	}

@@ -373,3 +373,16 @@ func TestShorterIntervalTakesEffectDuringAWait(t *testing.T) {
 
 	f.wantSent(success(0), success(5*time.Minute+12*time.Second), success(6*time.Minute+12*time.Second))
 }
+
+func TestIntervalIsAtLeastTheGap(t *testing.T) {
+	for _, interval := range []time.Duration{0, -time.Minute, time.Second} {
+		t.Run(interval.String(), func(t *testing.T) {
+			f := newFixture(t, &fakeNotifier{})
+			f.source.set(interval)
+			f.run()
+			w := f.wantWait(12 * time.Second)
+			f.pass(w, 12*time.Second)
+			f.wantSent(success(0), success(12*time.Second))
+		})
+	}
+}

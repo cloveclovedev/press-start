@@ -41,8 +41,8 @@ type Calendar struct {
 	// LeadTime is how long before the start of the first event the user
 	// wakes.
 	LeadTime time.Duration
-	// ReadInterval is how long the poller waits between two reads of the
-	// calendar.
+	// ReadInterval is how long it takes from the start of one read of the
+	// calendar to the start of the next. A read that takes longer is stopped.
 	ReadInterval time.Duration
 	// Calendars holds the IDs of the calendars to read. Empty means the main
 	// calendar of the user.

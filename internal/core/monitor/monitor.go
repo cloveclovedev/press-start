@@ -3,20 +3,25 @@
 //
 // The monitor has one check for the whole of press-start. A regular success
 // would clear a failure that still lasts, so every notification sends the
-// current state: a failure that lists the lasting kinds, or a success when no
-// kind lasts.
+// current state: a failure that lists the lasting kinds with their details, or
+// a success when no kind lasts.
 package monitor
 
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/mkuri/press-start/internal/core/settings"
 )
+
+// maxDetail is the longest detail of a failure in bytes.
+const maxDetail = 500
 
 // Notifier sends one notification to the external monitor.
 type Notifier interface {
@@ -26,9 +31,14 @@ type Notifier interface {
 
 // Reporter takes the start and the end of a failure. Feature code reports
 // through it, and a call never waits for the monitor.
+//
+// The detail of a failure leaves the home server, so it must not hold a secret
+// value or the content of a calendar event.
 type Reporter interface {
-	// Fail records that a failure of the kind lasts.
-	Fail(kind string)
+	// Fail records that a failure of the kind lasts, and its reason in detail.
+	// Only the first line of detail is kept, up to 500 bytes. An empty detail
+	// leaves the kind alone. A kind that already lasts gets the new detail.
+	Fail(kind, detail string)
 	// Clear records that the failure of the kind ended.
 	Clear(kind string)
 }
@@ -57,7 +67,7 @@ type Monitor struct {
 	changed chan struct{}
 
 	mu      sync.Mutex
-	kinds   map[string]bool
+	kinds   map[string]string // the detail of each lasting kind
 	pending bool
 }
 
@@ -71,20 +81,39 @@ func New(clock Clock, source SettingsSource, notifier Notifier, logger *slog.Log
 		notifier: notifier,
 		logger:   logger,
 		changed:  make(chan struct{}, 1),
-		kinds:    map[string]bool{},
+		kinds:    map[string]string{},
 	}
 }
 
 // Fail records that a failure of the kind lasts. A kind that starts asks Run
-// to send a failure. Fail only changes the state and returns at once.
-func (m *Monitor) Fail(kind string) {
+// to send a failure. A kind that already lasts gets the new detail, which goes
+// out with the next notification. Fail only changes the state and returns at
+// once.
+func (m *Monitor) Fail(kind, detail string) {
+	detail = shorten(detail)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.kinds[kind] {
-		return
+	_, lasts := m.kinds[kind]
+	m.kinds[kind] = detail
+	if !lasts {
+		m.markPending()
 	}
-	m.kinds[kind] = true
-	m.markPending()
+}
+
+// shorten returns the first line of detail, cut to at most maxDetail bytes. It
+// does not cut inside a character.
+func shorten(detail string) string {
+	if i := strings.IndexAny(detail, "\r\n"); i >= 0 {
+		detail = detail[:i]
+	}
+	if len(detail) <= maxDetail {
+		return detail
+	}
+	end := maxDetail
+	for end > 0 && !utf8.RuneStart(detail[end]) {
+		end--
+	}
+	return detail[:end]
 }
 
 // Clear records that the failure of the kind ended. When the last kind
@@ -93,7 +122,7 @@ func (m *Monitor) Fail(kind string) {
 func (m *Monitor) Clear(kind string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.kinds[kind] {
+	if _, lasts := m.kinds[kind]; !lasts {
 		return
 	}
 	delete(m.kinds, kind)
@@ -154,9 +183,13 @@ func (m *Monitor) Run(ctx context.Context) error {
 // notification goes out at its planned time.
 func (m *Monitor) send(ctx context.Context) {
 	m.mu.Lock()
-	kinds := make([]string, 0, len(m.kinds))
-	for k := range m.kinds {
-		kinds = append(kinds, k)
+	lines := make([]string, 0, len(m.kinds))
+	for _, kind := range slices.Sorted(maps.Keys(m.kinds)) {
+		line := kind
+		if detail := m.kinds[kind]; detail != "" {
+			line += ": " + detail
+		}
+		lines = append(lines, line)
 	}
 	// This notification sends every change so far, so a signal of those
 	// changes must not wake Run again.
@@ -168,11 +201,10 @@ func (m *Monitor) send(ctx context.Context) {
 	m.mu.Unlock()
 
 	var err error
-	if len(kinds) == 0 {
+	if len(lines) == 0 {
 		err = m.notifier.Success(ctx)
 	} else {
-		slices.Sort(kinds)
-		err = m.notifier.Fail(ctx, strings.Join(kinds, "\n"))
+		err = m.notifier.Fail(ctx, strings.Join(lines, "\n"))
 	}
 	if err != nil {
 		m.record(ctx, slog.LevelError, "monitor notify failed", "error", err)

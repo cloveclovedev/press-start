@@ -246,9 +246,9 @@ func TestFailAndLastClearEachSendOnce(t *testing.T) {
 	f.wantWait(12 * time.Second)
 
 	f.clock.advance(time.Minute)
-	f.monitor.Fail("calendar read failed")
+	f.monitor.Fail("calendar read failed", "")
 	f.wantWait(12 * time.Second)
-	f.monitor.Fail("calendar read failed")
+	f.monitor.Fail("calendar read failed", "")
 
 	f.clock.advance(time.Minute)
 	f.monitor.Clear("calendar read failed")
@@ -263,8 +263,8 @@ func TestFailAndLastClearEachSendOnce(t *testing.T) {
 
 func TestRegularNotificationSendsTheCurrentState(t *testing.T) {
 	f := newFixture(t, &fakeNotifier{})
-	f.monitor.Fail("settings file unreadable")
-	f.monitor.Fail("alarm sound failed")
+	f.monitor.Fail("settings file unreadable", "")
+	f.monitor.Fail("alarm sound failed", "")
 	f.run()
 
 	w := f.wantWait(12 * time.Second)
@@ -294,11 +294,11 @@ func TestChangesInsideTheGapSendOnceAtItsEnd(t *testing.T) {
 	f.wantWait(12 * time.Second)
 
 	f.clock.advance(3 * time.Second)
-	f.monitor.Fail("calendar read failed")
+	f.monitor.Fail("calendar read failed", "")
 	f.wantWait(9 * time.Second)
 
 	f.clock.advance(4 * time.Second)
-	f.monitor.Fail("alarm sound failed")
+	f.monitor.Fail("alarm sound failed", "")
 	w := f.wantWait(5 * time.Second)
 	f.fire(w)
 	f.wantWait(12 * time.Second)
@@ -322,8 +322,8 @@ func TestReportDoesNotWaitForTheNotifier(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		for range 100 {
-			f.monitor.Fail("calendar read failed")
-			f.monitor.Fail("alarm sound failed")
+			f.monitor.Fail("calendar read failed", "")
+			f.monitor.Fail("alarm sound failed", "")
 			f.monitor.Clear("calendar read failed")
 			f.monitor.Clear("alarm sound failed")
 		}
@@ -424,4 +424,66 @@ func TestNothingIsSentAfterTheStop(t *testing.T) {
 		t.Errorf("Run = %v, want context.Canceled", err)
 	}
 	f.wantSent(success(0))
+}
+
+func TestFailureBodyHoldsTheDetails(t *testing.T) {
+	f := newFixture(t, &fakeNotifier{})
+	f.monitor.Fail("settings file unreadable", "alarm.volume: missing")
+	f.monitor.Fail("calendar read failed", "")
+	// The order is by kind. The order of the lines would put the longer of
+	// these two kinds first.
+	f.monitor.Fail("alarm sound failed", "exit status 2")
+	f.monitor.Fail("alarm", "no sound")
+	f.run()
+	f.wantWait(12 * time.Second)
+
+	f.wantSent(failure(0, "alarm: no sound\nalarm sound failed: exit status 2\ncalendar read failed\nsettings file unreadable: alarm.volume: missing"))
+}
+
+func TestReplacedDetailWaitsForTheRegularNotification(t *testing.T) {
+	f := newFixture(t, &fakeNotifier{})
+	f.monitor.Fail("calendar read failed", "timeout")
+	f.run()
+	w := f.wantWait(12 * time.Second)
+
+	w = f.pass(w, time.Minute)
+	f.monitor.Fail("calendar read failed", "token expired")
+	w = f.pass(w, 3*time.Minute)
+	f.wantSent(failure(0, "calendar read failed: timeout"))
+
+	w = f.pass(w, time.Minute)
+	f.monitor.Fail("calendar read failed", "")
+	f.pass(w, 5*time.Minute)
+
+	f.wantSent(
+		failure(0, "calendar read failed: timeout"),
+		failure(5*time.Minute, "calendar read failed: token expired"),
+		failure(10*time.Minute, "calendar read failed"),
+	)
+}
+
+func TestDetailIsCut(t *testing.T) {
+	tests := []struct {
+		name   string
+		detail string
+		want   string
+	}{
+		{"first line", "exit status 2\nsecond line", "kind: exit status 2"},
+		{"first line with a carriage return", "exit status 2\r\nsecond line", "kind: exit status 2"},
+		{"empty first line", "\nsecond line", "kind"},
+		{"500 bytes", strings.Repeat("a", 500), "kind: " + strings.Repeat("a", 500)},
+		{"501 bytes", strings.Repeat("a", 501), "kind: " + strings.Repeat("a", 500)},
+		{"long second line", "short\n" + strings.Repeat("a", 600), "kind: short"},
+		// Each character has 3 bytes, so 500 bytes end inside the 167th.
+		{"no cut inside a character", strings.Repeat("音", 200), "kind: " + strings.Repeat("音", 166)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t, &fakeNotifier{})
+			f.monitor.Fail("kind", tt.detail)
+			f.run()
+			f.wantWait(12 * time.Second)
+			f.wantSent(failure(0, tt.want))
+		})
+	}
 }

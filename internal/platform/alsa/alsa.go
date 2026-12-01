@@ -6,6 +6,7 @@
 package alsa
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -92,6 +93,11 @@ func (p *Player) Play(ctx context.Context, file string, length time.Duration) er
 		return nil
 	}
 	if err != nil {
+		// A quiet mpv prints nothing about a sound file that it cannot play.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(bytes.TrimSpace(out)) == 0 {
+			return fmt.Errorf("alsa: mpv gave no reason: %w", err)
+		}
 		return fmt.Errorf("alsa: mpv: %w: %s", err, out)
 	}
 	return fmt.Errorf("alsa: mpv exited before the length of %v", length)

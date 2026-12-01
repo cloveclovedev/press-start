@@ -46,6 +46,8 @@ func TestHelperProcess(t *testing.T) {
 	case "fail":
 		fmt.Fprint(os.Stderr, "cannot open the device")
 		os.Exit(2)
+	case "failquiet":
+		os.Exit(2)
 	case "long":
 		time.Sleep(time.Minute)
 		os.Exit(0)
@@ -123,6 +125,15 @@ func TestPlayError(t *testing.T) {
 	err := p.Play(context.Background(), "testdata/silence.mp3", time.Minute)
 	if err == nil || !strings.Contains(err.Error(), "cannot open the device") {
 		t.Errorf("Play error = %v, want the output of mpv", err)
+	}
+}
+
+func TestPlayErrorWithoutOutput(t *testing.T) {
+	p := &Player{Device: "default", Runner: &fakeRunner{mode: "failquiet"}}
+	err := p.Play(context.Background(), "testdata/silence.mp3", time.Minute)
+	want := "alsa: mpv gave no reason: exit status 2"
+	if err == nil || err.Error() != want {
+		t.Errorf("Play error = %v, want %q", err, want)
 	}
 }
 

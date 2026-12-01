@@ -69,10 +69,14 @@ func (p *Player) Play(ctx context.Context, file string, length time.Duration) er
 	}
 	playCtx, cancel := context.WithTimeout(ctx, length)
 	defer cancel()
+	// The on-screen controller loads fonts also without a video. With no
+	// writable cache directory, Fontconfig then prints its errors ahead of the
+	// reason of ALSA, and the first line of the error must be that reason.
 	cmd := p.runner().Command(playCtx, "mpv",
 		"--ao=alsa",
 		"--audio-device=alsa/"+p.Device,
 		"--no-video",
+		"--osc=no",
 		"--loop-file=inf",
 		"--really-quiet",
 		file,

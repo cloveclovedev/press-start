@@ -94,7 +94,7 @@ func TestPlayArgs(t *testing.T) {
 			if err := p.Play(context.Background(), file, 200*time.Millisecond); err != nil {
 				t.Fatalf("Play: %v", err)
 			}
-			want := []string{"--ao=alsa", "--audio-device=alsa/hw:1,0", "--no-video", "--loop-file=inf", "--really-quiet", file}
+			want := []string{"--ao=alsa", "--audio-device=alsa/hw:1,0", "--no-video", "--osc=no", "--loop-file=inf", "--really-quiet", file}
 			if len(r.names) != 1 || r.names[0] != "mpv" || !reflect.DeepEqual(r.args[0], want) {
 				t.Errorf("commands = %v %v, want mpv %v", r.names, r.args, want)
 			}

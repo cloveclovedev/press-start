@@ -27,6 +27,9 @@ saturday = "08:05"
 lead_time = "25m"
 read_interval = "5m"
 calendars = ["primary", "team@example.com"]
+
+[monitor]
+interval = "90s"
 `
 
 func TestParseValid(t *testing.T) {
@@ -52,6 +55,9 @@ func TestParseValid(t *testing.T) {
 	}
 	if got := s.Calendar.Calendars; len(got) != 2 || got[0] != "primary" || got[1] != "team@example.com" {
 		t.Errorf("Calendars = %q, want [primary team@example.com]", got)
+	}
+	if s.Monitor.Interval != 90*time.Second {
+		t.Errorf("Monitor.Interval = %v, want 1m30s", s.Monitor.Interval)
 	}
 
 	wantWeekdays := [7]AlarmSetting{
@@ -93,6 +99,9 @@ func TestParseDefaultLength(t *testing.T) {
 	}
 	if len(s.Calendar.Calendars) != 0 {
 		t.Errorf("Calendars = %q, want empty", s.Calendar.Calendars)
+	}
+	if s.Monitor.Interval != 5*time.Minute {
+		t.Errorf("Monitor.Interval = %v, want 5m0s", s.Monitor.Interval)
 	}
 	if s.Alarm.Weekdays != [7]AlarmSetting{} {
 		t.Errorf("Weekdays = %+v, want all off", s.Alarm.Weekdays)
@@ -147,6 +156,11 @@ func TestParseInvalid(t *testing.T) {
 		{"zero lead time", base + "[calendar]\nlead_time = \"0s\"\n", "calendar.lead_time"},
 		{"negative lead time", base + "[calendar]\nlead_time = \"-5m\"\n", "calendar.lead_time"},
 		{"bad lead time", base + "[calendar]\nlead_time = \"ten\"\n", "calendar.lead_time"},
+		{"monitor interval at the gap", base + "[monitor]\ninterval = \"12s\"\n", "monitor.interval"},
+		{"monitor interval below the gap", base + "[monitor]\ninterval = \"5s\"\n", "monitor.interval"},
+		{"negative monitor interval", base + "[monitor]\ninterval = \"-5m\"\n", "monitor.interval"},
+		{"bad monitor interval", base + "[monitor]\ninterval = \"often\"\n", "monitor.interval"},
+		{"unknown monitor key", base + "[monitor]\nurl = \"x\"\n", "monitor.url"},
 		{"zero read interval", base + "[calendar]\nread_interval = \"0s\"\n", "calendar.read_interval"},
 		{"read interval too short", base + "[calendar]\nread_interval = \"59s\"\n", "calendar.read_interval"},
 		{"read interval too long", base + "[calendar]\nread_interval = \"24h0m1s\"\n", "calendar.read_interval"},

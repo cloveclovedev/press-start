@@ -51,7 +51,7 @@ func New(pingURL string) (*Client, error) {
 	u = u.JoinPath()
 	u.Path = strings.TrimSuffix(u.Path, "/")
 	u.RawPath = strings.TrimSuffix(u.RawPath, "/")
-	if u.Path == "" {
+	if strings.Trim(u.Path, "/") == "" {
 		return nil, errPingURL
 	}
 	return &Client{

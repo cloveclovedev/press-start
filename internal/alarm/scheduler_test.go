@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -624,7 +625,10 @@ func TestSchedulerNeverAnsweringMonitorStillRings(t *testing.T) {
 		logger := slog.New(slog.DiscardHandler)
 		notifier := &silentNotifier{release: make(chan struct{})}
 		m := monitor.New(clock, source, notifier, logger)
-		done := make(chan error)
+		// A failed check must not leave a blocked goroutine in the bubble.
+		release := sync.OnceFunc(func() { close(notifier.release) })
+		defer release()
+		done := make(chan error, 1)
 		go func() { done <- m.Run(ctx) }()
 		synctest.Wait()
 		if notifier.calls != 1 {
@@ -650,7 +654,7 @@ func TestSchedulerNeverAnsweringMonitorStillRings(t *testing.T) {
 		if notifier.calls != 1 {
 			t.Errorf("notifier calls = %d, want only the one that does not answer", notifier.calls)
 		}
-		close(notifier.release)
+		release()
 		if err := <-done; !errors.Is(err, context.Canceled) {
 			t.Fatalf("Monitor.Run = %v, want %v", err, context.Canceled)
 		}

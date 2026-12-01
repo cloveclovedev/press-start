@@ -140,11 +140,16 @@ func (s *Scheduler) wakeUp(ctx context.Context, date settings.Date, a settings.A
 
 // record logs msg at the time of the Clock.
 func (s *Scheduler) record(ctx context.Context, level slog.Level, msg string, args ...any) {
-	h := s.Logger.Handler()
+	record(ctx, s.Clock, s.Logger, level, msg, args...)
+}
+
+// record logs msg at the time of clock.
+func record(ctx context.Context, clock Clock, logger *slog.Logger, level slog.Level, msg string, args ...any) {
+	h := logger.Handler()
 	if !h.Enabled(ctx, level) {
 		return
 	}
-	r := slog.NewRecord(s.Clock.Now(), level, msg, 0)
+	r := slog.NewRecord(clock.Now(), level, msg, 0)
 	r.Add(args...)
 	_ = h.Handle(ctx, r)
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,19 @@ const DefaultLength = 3 * time.Minute
 // DefaultLeadTime is the lead time when the file sets none.
 const DefaultLeadTime = 10 * time.Minute
 
+// DefaultReadInterval is how often the calendar is read when the file sets
+// none.
+const DefaultReadInterval = 15 * time.Minute
+
+// MinReadInterval is the shortest read interval. A read that takes longer
+// than the interval is stopped, so a shorter interval leaves a slow calendar
+// no time to answer.
+const MinReadInterval = time.Minute
+
+// MaxReadInterval is the longest read interval. A read covers today and
+// tomorrow, so a longer interval leaves days without a read.
+const MaxReadInterval = 24 * time.Hour
+
 // Settings holds the checked contents of the settings file.
 type Settings struct {
 	Alarm    Alarm
@@ -32,6 +46,12 @@ type Calendar struct {
 	// LeadTime is how long before the start of the first event the user
 	// wakes.
 	LeadTime time.Duration
+	// ReadInterval is how long it takes from the start of one read of the
+	// calendar to the start of the next. A read that takes longer is stopped.
+	ReadInterval time.Duration
+	// Calendars holds the IDs of the calendars to read. Empty means the main
+	// calendar of the user.
+	Calendars []string
 }
 
 // Alarm holds the alarm settings and how the alarm sound plays.
@@ -76,7 +96,9 @@ type fileSettings struct {
 }
 
 type fileCalendar struct {
-	LeadTime *string `toml:"lead_time"`
+	LeadTime     *string  `toml:"lead_time"`
+	ReadInterval *string  `toml:"read_interval"`
+	Calendars    []string `toml:"calendars"`
 }
 
 type fileAlarm struct {
@@ -185,7 +207,7 @@ func Parse(data []byte) (Settings, error) {
 		a.Dates[Date{Year: t.Year(), Month: t.Month(), Day: t.Day()}] = setting
 	}
 
-	c := Calendar{LeadTime: DefaultLeadTime}
+	c := Calendar{LeadTime: DefaultLeadTime, ReadInterval: DefaultReadInterval}
 	if f.Calendar.LeadTime != nil {
 		d, err := time.ParseDuration(*f.Calendar.LeadTime)
 		if err != nil {
@@ -196,6 +218,27 @@ func Parse(data []byte) (Settings, error) {
 		}
 		c.LeadTime = d
 	}
+	if f.Calendar.ReadInterval != nil {
+		d, err := time.ParseDuration(*f.Calendar.ReadInterval)
+		if err != nil {
+			return Settings{}, fmt.Errorf("calendar.read_interval: %w", err)
+		}
+		if d < MinReadInterval {
+			return Settings{}, fmt.Errorf("calendar.read_interval: %s is less than %s", d, MinReadInterval)
+		}
+		if d > MaxReadInterval {
+			return Settings{}, fmt.Errorf("calendar.read_interval: %s is more than %s", d, MaxReadInterval)
+		}
+		c.ReadInterval = d
+	}
+	for i, id := range f.Calendar.Calendars {
+		if id == "" {
+			return Settings{}, fmt.Errorf("calendar.calendars[%d]: empty calendar ID", i)
+		}
+	}
+	// A copy, so that a caller that changes its list leaves the settings as
+	// they are.
+	c.Calendars = slices.Clone(f.Calendar.Calendars)
 
 	return Settings{Alarm: a, Calendar: c}, nil
 }

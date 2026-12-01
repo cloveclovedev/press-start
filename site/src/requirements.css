@@ -80,6 +80,60 @@
   margin-top: 0;
 }
 
+/* The headings and the line spacing of the body are smaller than the default
+   of Starlight (CTR-SITE-014). */
+:root {
+  --sl-line-height: 1.65;
+  --sl-text-h1: var(--sl-text-3xl);
+  --sl-text-h2: var(--sl-text-2xl);
+  --sl-text-h3: var(--sl-text-xl);
+  --sl-text-h4: var(--sl-text-lg);
+  --sl-text-h5: var(--sl-text-base);
+}
+
+/* Tables are denser than the default of Starlight (CTR-SITE-014).
+   `overflow-wrap: anywhere` would let a column shrink to one character;
+   `break-word` keeps the minimum width of a column. */
+.sl-markdown-content table:not(:where(.not-content *)) {
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+.sl-markdown-content :is(th, td):not(:where(.not-content *)),
+.sl-markdown-content :is(th, td):is(:first-child, :last-child):not(:where(.not-content *)) {
+  padding: 0.25rem 0.6rem;
+}
+
+.sl-markdown-content th:not(:where(.not-content *)),
+.sl-markdown-content tbody tr:hover:not(:where(.not-content *)) {
+  background: var(--sl-color-gray-6);
+}
+
+/* Short cells (names, values) break at phrases where the browser knows
+   `auto-phrase`. */
+.sl-markdown-content td:first-child:not(:where(.not-content *)) {
+  word-break: auto-phrase;
+}
+
+/* The link of a requirement ID does not break at its hyphens. */
+.sl-markdown-content td code:has(> a):not(:where(.not-content *)) {
+  white-space: nowrap;
+}
+
+.sl-markdown-content td code:not(:where(.not-content *)) {
+  padding: 0.05rem 0.25rem;
+}
+
+/* The header row stays on one line on a wide screen only, so that a table
+   with several columns still fits a phone. */
+@media (min-width: 50rem) {
+  .sl-markdown-content th:not(:where(.not-content *)) {
+    white-space: nowrap;
+  }
+}
+
 /* The progress of the requirements on the dashboard (CTR-DASH-001): a map of
    tiles, then one line for each requirement. The progress has a color: done
    green, in progress orange, not filed a gray outline. A requirement that

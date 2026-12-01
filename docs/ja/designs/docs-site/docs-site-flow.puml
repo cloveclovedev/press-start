@@ -1,0 +1,34 @@
+@startuml docs-site-flow
+title Building and serving the documentation site
+skinparam shadowing false
+skinparam componentStyle rectangle
+left to right direction
+
+actor "User\n(on the tailnet)" as user
+
+cloud "GitHub" {
+  [Repository\n(docs, site/)] as repo
+  [Actions workflow\n(trace, build, check)] as ci
+  artifact "Artifact: site\n(static files)" as art
+}
+
+node "Home server (private deployment repository)" {
+  [Timer] as timer
+  [Fetch script] as fetch
+  folder "releases/<time>-<commit>/" as releases
+  folder "current (symlink)" as current
+  [Reverse proxy\n(tailnet only)] as proxy
+}
+
+cloud "Healthchecks.io" as hc
+
+repo --> ci : push to main, daily
+ci --> art : upload
+timer --> fetch
+fetch --> art : download with a\nread-only token
+fetch --> releases : unpack and check
+releases --> current : switch atomically
+current --> proxy : read-only
+user --> proxy : HTTPS
+fetch --> hc : success, failure
+@enduml

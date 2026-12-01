@@ -37,3 +37,11 @@ protected_paths = [
 # organization already uses; cumin never creates or changes those, and
 # scripts/setup-repo.sh asks before it creates the missing ones.
 # priority_labels = ["priority/P0", "priority/P1", "priority/P2", "priority/P3"]
+
+# Commands that prove that the tools of the agents work on the Host. Keep these
+# tables below every other key of the file.
+#
+# Docker: scripts/render-diagrams.sh renders the diagrams with it.
+[[tool_checks]]
+command = ["docker", "info"]
+time_limit = "10s"

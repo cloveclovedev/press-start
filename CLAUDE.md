@@ -19,10 +19,13 @@ All documents are in Japanese under `docs/ja/`. Start at `docs/ja/index.md`
 and read every document that your task touches before you change code.
 
 - `docs/ja/requirements/overview.md` holds the goal, scope, and phases.
-- Each area (`alarm/`, `brief/`, `bed/`) has its requirements page.
+- Each area (`alarm/`, `brief/`, `bed/`, `deploy/`, `docs/`) has its requirements page.
 - `docs/ja/requirements/technology.md` names each technology and why.
 - `docs/ja/requirements/backlog.md` lists what is out of scope for now. Do not
   build those things.
+- A design document is one directory for one feature under
+  `docs/ja/designs/`. Read the design of a feature before you change its
+  code.
 - Use the `cumin-trace-docs` skill before you write a requirement or design
   document.
 
@@ -66,6 +69,11 @@ and read every document that your task touches before you change code.
   `scripts/render-diagrams.sh` before you open a pull request.
 - Diagrams are PlantUML with English labels; commit the `.puml` and the
   rendered `.svg` together.
+- A change of a requirement that does not affect the implementation, such
+  as a typo or a rewording, gets the line `Requirement-Unchanged: <ID>` in
+  the commit message. cumin-trace then does not show the requirement as
+  changed after it was done. The line must be in the message of the squash
+  commit on `main`.
 
 ## Commits and pull requests
 

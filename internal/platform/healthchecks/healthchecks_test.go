@@ -3,12 +3,12 @@ package healthchecks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
-	"net"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -205,61 +205,93 @@ func TestServerThatNeverAnswersTimesOut(t *testing.T) {
 	}
 }
 
-func TestUnreachableServerErrorHasNoURL(t *testing.T) {
+func TestConnectionErrorKeepsItsCause(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	srv.Close()
 	err := newClient(t, srv.URL+key).Success(context.Background())
 	if err == nil {
 		t.Fatal("got nil error from a closed server")
 	}
-	for _, text := range []string{key, srv.URL, srv.Listener.Addr().String()} {
-		if strings.Contains(err.Error(), text) {
-			t.Errorf("error %q holds %q", err, text)
-		}
+	if !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("error %q does not hold the cause", err)
+	}
+	if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), srv.URL) {
+		t.Errorf("error %q holds the ping URL", err)
 	}
 }
 
-func TestBadLocationErrorHasNoURL(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Location", "https://example.invalid"+r.URL.Path+"/%zz")
-		w.WriteHeader(http.StatusFound)
-	}))
+func TestTLSErrorKeepsItsCause(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
+	// The client does not trust the certificate of the fake.
 	err := newClient(t, srv.URL+key).Success(context.Background())
 	if err == nil {
-		t.Fatal("got nil error for a bad Location")
+		t.Fatal("got nil error for a certificate that is not trusted")
 	}
-	if strings.Contains(err.Error(), key) {
-		t.Errorf("error %q holds the key", err)
+	if !strings.Contains(err.Error(), "certificate") {
+		t.Errorf("error %q does not hold the cause", err)
+	}
+	if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), srv.URL) {
+		t.Errorf("error %q holds the ping URL", err)
 	}
 }
 
-func TestWithoutURLKeepsNoTextOfTheError(t *testing.T) {
-	refused := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("192.0.2.1:443: refused")}
-	for _, tt := range []struct {
-		name string
-		err  error
-		want string
-	}{
-		{"DNS server that refuses", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{
-			Err: "read udp 192.0.2.1:54899->192.0.2.1:53: read: connection refused", Name: "example.invalid",
-		}}, "DNS lookup failed"},
-		{"proxy that refuses", &net.OpError{Op: "proxyconnect", Net: "tcp", Err: refused}, "connection failed"},
-		{"dial timeout", &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}, "timeout"},
-		{"other error", errors.New("x509: certificate is valid for example.com"), "request failed"},
+func TestBadLocationErrorHasNoKey(t *testing.T) {
+	const pingKey, slug = "0f7a1b2c-secret-key", "my check"
+	for _, location := range []string{
+		"https://example.invalid/" + pingKey + "/my%20check/%zz",
+		"https://example.invalid/" + pingKey + "/%zz",
+		"https://example.invalid/other/my%20check/%zz",
+		"https://example.invalid/?key=" + pingKey + "&slug=" + slug + "/%zz\x7f",
 	} {
-		err := withoutURL(&url.Error{Op: "Get", URL: "https://example.invalid" + key, Err: tt.err})
-		if err.Error() != tt.want {
-			t.Errorf("%s: error = %q, want %q", tt.name, err, tt.want)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+		}))
+		t.Cleanup(srv.Close)
+		c := newClient(t, srv.URL+"/"+pingKey+"/my%20check")
+		for name, call := range map[string]func() error{
+			"Success": func() error { return c.Success(context.Background()) },
+			"Fail":    func() error { return c.Fail(context.Background(), "x") },
+		} {
+			err := call()
+			if err == nil {
+				t.Fatalf("%s: got nil error for Location %q", name, location)
+			}
+			for _, text := range []string{pingKey, slug, "my%20check"} {
+				if strings.Contains(err.Error(), text) {
+					t.Errorf("%s: error %q holds %q", name, err, text)
+				}
+			}
 		}
 	}
 }
 
-func TestWithoutURLKeepsTheContextErrors(t *testing.T) {
-	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
-		err := withoutURL(&url.Error{Op: "Get", URL: "https://example.invalid" + key, Err: want})
-		if !errors.Is(err, want) {
-			t.Errorf("error = %v, want %v", err, want)
-		}
+func TestLongSegmentIsReplacedWhole(t *testing.T) {
+	c := newClient(t, "https://hc-ping.com/abc/abcdef")
+	if got, want := c.cause(errors.New("x abcdef y")).Error(), "x [redacted] y"; got != want {
+		t.Errorf("error = %q, want %q", got, want)
+	}
+}
+
+func TestContextErrorsStay(t *testing.T) {
+	srv, _ := fakeServer(t, http.StatusOK)
+	c := newClient(t, srv.URL+key)
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Success(canceled); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+	c.timeout = -time.Second
+	if err := c.Success(context.Background()); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want context.DeadlineExceeded", err)
+	}
+
+	// The errors of the context also stay inside another error.
+	err := c.cause(&url.Error{Op: "Get", URL: srv.URL + key, Err: fmt.Errorf("lookup of %s: %w", key, context.Canceled)})
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), key) {
+		t.Errorf("error = %v, want context.Canceled without the key", err)
 	}
 }

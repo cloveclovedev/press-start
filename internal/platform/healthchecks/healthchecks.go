@@ -3,8 +3,8 @@
 //
 // The client uses the Pinging API (https://healthchecks.io/docs/http_api/):
 // a GET to the ping URL is a success, and a POST to the ping URL with the
-// suffix "/fail" is a failure. The ping URL holds the key of the check, so
-// no error of this package holds the URL.
+// suffix "/fail" is a failure. The path of the ping URL holds the key of
+// the check, so no error of this package holds the key.
 package healthchecks
 
 import (
@@ -12,9 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -29,6 +29,8 @@ type Client struct {
 	failURL    string
 	timeout    time.Duration
 	http       *http.Client
+	// redact replaces the key in a text.
+	redact *strings.Replacer
 }
 
 // New returns a Client for the check of pingURL, such as
@@ -57,6 +59,7 @@ func New(pingURL string) (*Client, error) {
 				return http.ErrUseLastResponse
 			},
 		},
+		redact: redactor(u),
 	}, nil
 }
 
@@ -76,14 +79,14 @@ func (c *Client) send(ctx context.Context, name, method, target, body string) er
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("healthchecks: %s: %w", name, withoutURL(err))
+		return fmt.Errorf("healthchecks: %s: %w", name, c.cause(err))
 	}
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("healthchecks: %s: %w", name, withoutURL(err))
+		return fmt.Errorf("healthchecks: %s: %w", name, c.cause(err))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
@@ -93,25 +96,50 @@ func (c *Client) send(ctx context.Context, name, method, target, body string) er
 	return nil
 }
 
-// withoutURL returns a fixed text for err. The texts of network errors hold
-// the URL, an address, a host name, or a part of the answer, and new forms of
-// them can appear, so no text of err stays. The errors of the context stay,
-// so that a caller can match them.
-func withoutURL(err error) error {
-	var de *net.DNSError
-	var oe *net.OpError
-	var ne net.Error
-	switch {
-	case errors.Is(err, context.Canceled):
-		return context.Canceled
-	case errors.Is(err, context.DeadlineExceeded):
-		return context.DeadlineExceeded
-	case errors.As(err, &de):
-		return errors.New("DNS lookup failed")
-	case errors.As(err, &ne) && ne.Timeout():
-		return errors.New("timeout")
-	case errors.As(err, &oe):
-		return errors.New("connection failed")
+// redactor replaces the path of u, and each segment of the path, because a
+// server or an error can repeat only a part of the path.
+func redactor(u *url.URL) *strings.Replacer {
+	var secrets []string
+	for _, path := range []string{u.EscapedPath(), u.Path} {
+		secrets = append(secrets, path)
+		for _, segment := range strings.Split(path, "/") {
+			if segment != "" {
+				secrets = append(secrets, segment)
+			}
+		}
 	}
-	return errors.New("request failed")
+	// The replacer takes the first match in this order, so a text must come
+	// before its own prefix.
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	var pairs []string
+	for _, s := range secrets {
+		pairs = append(pairs, s, "[redacted]")
+	}
+	return strings.NewReplacer(pairs...)
 }
+
+// cause returns the cause of err with the key replaced in its text. The
+// result does not wrap err, because the text of err can hold the key. It
+// wraps only the error of the context, so that a caller can match it.
+func (c *Client) cause(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	text := c.redact.Replace(err.Error())
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, ctxErr) {
+			return &contextError{text: text, err: ctxErr}
+		}
+	}
+	return errors.New(text)
+}
+
+// contextError is an error of the context with the text of the whole cause.
+type contextError struct {
+	text string
+	err  error
+}
+
+func (e *contextError) Error() string { return e.text }
+func (e *contextError) Unwrap() error { return e.err }

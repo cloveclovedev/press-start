@@ -33,7 +33,8 @@ type Notifier interface {
 // through it, and a call never waits for the monitor.
 //
 // The detail of a failure leaves the home server, so it must not hold a secret
-// value, the content of a calendar event, or a file path of the host.
+// value, the content of a calendar event, a personal identifier such as a
+// calendar ID, or a file path of the host.
 type Reporter interface {
 	// Fail records that a failure of the kind lasts, and its reason in detail.
 	// Only the first line of detail is kept, up to 500 bytes. With an empty

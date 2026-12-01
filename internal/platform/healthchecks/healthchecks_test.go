@@ -42,7 +42,10 @@ func fakeServer(t *testing.T, status int) (*httptest.Server, <-chan request) {
 }
 
 // The ping URL of a check ends with the key of the check.
-const key = "/0f7a1b2c-secret-key"
+const key = "/" + bareKey
+
+// An error text can hold the key without the slash.
+const bareKey = "0f7a1b2c-secret-key"
 
 func newClient(t *testing.T, pingURL string) *Client {
 	t.Helper()
@@ -174,7 +177,7 @@ func TestServerErrorIsAnErrorWithoutTheURL(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: got nil error for status 503", name)
 		}
-		if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), srv.URL) {
+		if strings.Contains(err.Error(), bareKey) || strings.Contains(err.Error(), srv.URL) {
 			t.Errorf("%s: error %q holds the ping URL", name, err)
 		}
 	}
@@ -202,7 +205,7 @@ func TestServerThatNeverAnswersTimesOut(t *testing.T) {
 		if d := time.Since(start); d > 2*time.Second {
 			t.Errorf("%s: returned after %v, want about the timeout", name, d)
 		}
-		if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), srv.URL) {
+		if strings.Contains(err.Error(), bareKey) || strings.Contains(err.Error(), srv.URL) {
 			t.Errorf("%s: error %q holds the ping URL", name, err)
 		}
 	}
@@ -218,7 +221,7 @@ func TestConnectionErrorKeepsItsCause(t *testing.T) {
 	if !strings.Contains(err.Error(), "connection refused") {
 		t.Errorf("error %q does not hold the cause", err)
 	}
-	if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), srv.URL) {
+	if strings.Contains(err.Error(), bareKey) || strings.Contains(err.Error(), srv.URL) {
 		t.Errorf("error %q holds the ping URL", err)
 	}
 }
@@ -236,7 +239,7 @@ func TestTLSErrorKeepsItsCause(t *testing.T) {
 	if !strings.Contains(err.Error(), "certificate") {
 		t.Errorf("error %q does not hold the cause", err)
 	}
-	if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), srv.URL) {
+	if strings.Contains(err.Error(), bareKey) || strings.Contains(err.Error(), srv.URL) {
 		t.Errorf("error %q holds the ping URL", err)
 	}
 }
@@ -311,7 +314,7 @@ func TestContextErrorsStay(t *testing.T) {
 
 	// The errors of the context also stay inside another error.
 	err := c.cause(&url.Error{Op: "Get", URL: srv.URL + key, Err: fmt.Errorf("lookup of %s: %w", key, context.Canceled)})
-	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), key) {
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), bareKey) {
 		t.Errorf("error = %v, want context.Canceled without the key", err)
 	}
 }

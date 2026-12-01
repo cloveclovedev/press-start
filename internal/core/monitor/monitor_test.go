@@ -476,6 +476,9 @@ func TestDetailIsCut(t *testing.T) {
 		{"long second line", "short\n" + strings.Repeat("a", 600), "kind: short"},
 		// Each character has 3 bytes, so 500 bytes end inside the 167th.
 		{"no cut inside a character", strings.Repeat("音", 200), "kind: " + strings.Repeat("音", 166)},
+		{"short invalid UTF-8", "exit\x83 status 2", "kind: exit\uFFFD status 2"},
+		{"long invalid UTF-8", "exit status 2: " + strings.Repeat("\x83", 600), "kind: exit status 2: \uFFFD"},
+		{"invalid UTF-8 before the cut", "\x83" + strings.Repeat("a", 600), "kind: \uFFFD" + strings.Repeat("a", 497)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -33,11 +33,12 @@ type Notifier interface {
 // through it, and a call never waits for the monitor.
 //
 // The detail of a failure leaves the home server, so it must not hold a secret
-// value or the content of a calendar event.
+// value, the content of a calendar event, or a file path of the host.
 type Reporter interface {
 	// Fail records that a failure of the kind lasts, and its reason in detail.
-	// Only the first line of detail is kept, up to 500 bytes. An empty detail
-	// leaves the kind alone. A kind that already lasts gets the new detail.
+	// Only the first line of detail is kept, up to 500 bytes. With an empty
+	// detail, the notification names only the kind. A kind that already lasts
+	// gets the new detail, also when it is empty.
 	Fail(kind, detail string)
 	// Clear records that the failure of the kind ended.
 	Clear(kind string)
@@ -90,7 +91,8 @@ func New(clock Clock, source SettingsSource, notifier Notifier, logger *slog.Log
 // out with the next notification. Fail only changes the state and returns at
 // once.
 func (m *Monitor) Fail(kind, detail string) {
-	detail = shorten(detail)
+	// A copy, so that the rest of a long text does not stay in memory.
+	detail = strings.Clone(shorten(detail))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	_, lasts := m.kinds[kind]
@@ -101,11 +103,13 @@ func (m *Monitor) Fail(kind, detail string) {
 }
 
 // shorten returns the first line of detail, cut to at most maxDetail bytes. It
-// does not cut inside a character.
+// does not cut inside a character. Invalid UTF-8, such as raw command output,
+// becomes the replacement character.
 func shorten(detail string) string {
 	if i := strings.IndexAny(detail, "\r\n"); i >= 0 {
 		detail = detail[:i]
 	}
+	detail = strings.ToValidUTF8(detail, "\uFFFD")
 	if len(detail) <= maxDetail {
 		return detail
 	}

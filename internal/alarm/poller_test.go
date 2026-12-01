@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/mkuri/press-start/internal/core/calendar"
+	"github.com/mkuri/press-start/internal/core/monitor"
 	"github.com/mkuri/press-start/internal/core/settings"
 )
 
@@ -339,5 +342,152 @@ func TestPollerNeedsLocation(t *testing.T) {
 	}
 	if len(src.calls) != 0 {
 		t.Errorf("reads = %+v, want none", src.calls)
+	}
+}
+
+// sentNotification is one notification. The body of a success is empty.
+type sentNotification struct {
+	at   time.Time
+	fail bool
+	body string
+}
+
+// recordingNotifier records each notification.
+type recordingNotifier struct {
+	clock Clock
+	sent  []sentNotification
+}
+
+func (n *recordingNotifier) Success(context.Context) error {
+	n.sent = append(n.sent, sentNotification{at: n.clock.Now()})
+	return nil
+}
+
+func (n *recordingNotifier) Fail(_ context.Context, body string) error {
+	n.sent = append(n.sent, sentNotification{at: n.clock.Now(), fail: true, body: body})
+	return nil
+}
+
+// runReportingPoller runs a Poller that reports to a Monitor, on the fake
+// time of a bubble from 05:00. The Poller reads every 15 minutes and stops
+// after pollFor. The Monitor notifies every 10 minutes and stops one minute
+// later, so a report of the stop would be sent.
+func runReportingPoller(t *testing.T, pollFor time.Duration, calendars []string, src *fakeSource) []sentNotification {
+	t.Helper()
+	notifier := &recordingNotifier{}
+	synctest.Test(t, func(t *testing.T) {
+		clock := newBubbleClock(at(14, 5, 0, 0))
+		src.clock = clock
+		notifier.clock = clock
+		source := sourceFunc(func() settings.Settings {
+			return settings.Settings{
+				Calendar: settings.Calendar{ReadInterval: 15 * time.Minute, Calendars: calendars},
+				Monitor:  settings.Monitor{Interval: 10 * time.Minute},
+			}
+		})
+		logger := slog.New(slog.DiscardHandler)
+		m := monitor.New(clock, source, notifier, logger)
+		monitorCtx, stopMonitor := context.WithTimeout(t.Context(), pollFor+time.Minute)
+		defer stopMonitor()
+		done := make(chan error, 1)
+		go func() { done <- m.Run(monitorCtx) }()
+		// The first notification goes out before the first read.
+		synctest.Wait()
+
+		pollCtx, stopPoller := context.WithTimeout(t.Context(), pollFor)
+		defer stopPoller()
+		p := &Poller{
+			Clock:    clock,
+			Settings: source,
+			Source:   src,
+			Reporter: m,
+			Logger:   logger,
+			Location: tokyo,
+		}
+		if err := p.Run(pollCtx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Poller.Run = %v, want %v", err, context.DeadlineExceeded)
+		}
+		if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Monitor.Run = %v, want %v", err, context.DeadlineExceeded)
+		}
+	})
+	return notifier.sent
+}
+
+func checkNotifications(t *testing.T, got, want []sentNotification) {
+	t.Helper()
+	if !slices.EqualFunc(got, want, func(a, b sentNotification) bool {
+		return a.at.Equal(b.at) && a.fail == b.fail && a.body == b.body
+	}) {
+		t.Errorf("notifications = %+v, want %+v", got, want)
+	}
+}
+
+func TestPollerReportsFailureUntilGoodRead(t *testing.T) {
+	// Reads at 05:00, 05:15, and 05:30. A new failure is sent once the
+	// shortest gap after the first notification is over. The end of it is
+	// sent right away, before the regular notification at 05:30:12.
+	src := &fakeSource{results: []sourceResult{
+		{err: errors.New("connection refused")},
+		{err: fmt.Errorf("google: %w", calendar.ErrTokenExpired)},
+		{},
+	}}
+	got := runReportingPoller(t, 34*time.Minute, nil, src)
+	checkNotifications(t, got, []sentNotification{
+		{at: at(14, 5, 0, 0)},
+		{at: at(14, 5, 0, 12), fail: true, body: "calendar read failed: connection refused"},
+		{at: at(14, 5, 10, 12), fail: true, body: "calendar read failed: connection refused"},
+		{at: at(14, 5, 20, 12), fail: true, body: "calendar read failed: google: calendar: token expired or revoked"},
+		{at: at(14, 5, 30, 0)},
+	})
+}
+
+func TestPollerReportsExpiredToken(t *testing.T) {
+	src := &fakeSource{results: []sourceResult{{err: calendar.ErrTokenExpired}}}
+	got := runReportingPoller(t, 4*time.Minute, nil, src)
+	checkNotifications(t, got, []sentNotification{
+		{at: at(14, 5, 0, 0)},
+		{at: at(14, 5, 0, 12), fail: true, body: "calendar read failed: calendar: token expired or revoked"},
+	})
+}
+
+func TestPollerReportsNoFailureOnStop(t *testing.T) {
+	src := &fakeSource{stuckFirst: true, results: []sourceResult{{}}}
+	got := runReportingPoller(t, 4*time.Minute, nil, src)
+	checkNotifications(t, got, []sentNotification{{at: at(14, 5, 0, 0)}})
+}
+
+func TestPollerReportHidesCalendarIDs(t *testing.T) {
+	const (
+		id     = "team#1@example.com"
+		longer = "team#1@example.com.test"
+		spaced = "téam (a)@example.com"
+	)
+	ids := []string{id, longer, spaced, ""}
+	tests := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"no ID", "connection refused", "connection refused"},
+		{"plain", "read " + id + ": not found", "read [calendar ID]: not found"},
+		{"path escaped", "GET /calendars/" + url.PathEscape(id) + "/events", "GET /calendars/[calendar ID]/events"},
+		{"query escaped", "GET /events?id=" + url.QueryEscape(id) + "&n=1", "GET /events?id=[calendar ID]&n=1"},
+		{"lower-case escapes", "id=" + strings.ToLower(url.QueryEscape(spaced)), "id=[calendar ID]"},
+		{"escaped twice", "id=" + url.QueryEscape(url.QueryEscape(id)), "id=[calendar ID]"},
+		{"special characters", "read " + spaced, "read [calendar ID]"},
+		{"path escaped special characters", "read " + url.PathEscape(spaced), "read [calendar ID]"},
+		{"ID that starts with another ID", "read " + longer + ", " + id, "read [calendar ID], [calendar ID]"},
+		{"other letter case", "read Team#1@Example.com", "read [calendar ID]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &fakeSource{results: []sourceResult{{err: errors.New(tt.text)}}}
+			got := runReportingPoller(t, 4*time.Minute, ids, src)
+			checkNotifications(t, got, []sentNotification{
+				{at: at(14, 5, 0, 0)},
+				{at: at(14, 5, 0, 12), fail: true, body: "calendar read failed: " + tt.want},
+			})
+		})
 	}
 }

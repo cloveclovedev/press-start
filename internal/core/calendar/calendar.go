@@ -31,5 +31,9 @@ type Source interface {
 	// Events returns the events of the calendars with the IDs in calendars
 	// that start from from until before to. An empty calendars means the
 	// main calendar of the user.
+	//
+	// The text of an error leaves the home server in a failure notification.
+	// It holds no content of a calendar event, no calendar ID, no secret
+	// value, and no file path of the host.
 	Events(ctx context.Context, calendars []string, from, to time.Time) ([]Event, error)
 }

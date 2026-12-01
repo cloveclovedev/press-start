@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type request struct {
@@ -275,6 +276,23 @@ func TestLongSegmentIsReplacedWhole(t *testing.T) {
 	c := newClient(t, "https://hc-ping.com/abc/abcdef")
 	if got, want := c.cause(errors.New("x abcdef y")).Error(), "x [redacted] y"; got != want {
 		t.Errorf("error = %q, want %q", got, want)
+	}
+}
+
+func TestLongCauseIsCutAfterTheReplacement(t *testing.T) {
+	c := newClient(t, "https://hc-ping.com"+key)
+	// The cut falls inside the key when it comes before the replacement.
+	text := strings.Repeat("x", maxCause-5) + key + strings.Repeat("あ", maxCause)
+	got := c.cause(errors.New(text)).Error()
+	if len(got) > maxCause+len("...") {
+		t.Errorf("error has %d bytes, want at most %d", len(got), maxCause+len("..."))
+	}
+	if strings.Contains(got, key[:4]) {
+		t.Errorf("error %q holds a part of the key", got)
+	}
+	got = c.cause(errors.New("x" + strings.Repeat("あ", maxCause))).Error()
+	if !utf8.ValidString(got) {
+		t.Errorf("error %q is not valid UTF-8", got)
 	}
 }
 

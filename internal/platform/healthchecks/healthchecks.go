@@ -125,6 +125,10 @@ func redactor(u *url.URL) *strings.Replacer {
 	return strings.NewReplacer(pairs...)
 }
 
+// maxCause is the longest text of a cause, in bytes. A cause can quote a
+// header of the answer, which can be long.
+const maxCause = 500
+
 // cause returns the cause of err with the key replaced in its text. The
 // result does not wrap err, because the text of err can hold the key. It
 // wraps only the error of the context, so that a caller can match it.
@@ -134,6 +138,10 @@ func (c *Client) cause(err error) error {
 		err = ue.Err
 	}
 	text := c.redact.Replace(err.Error())
+	// The cut comes after the replacement, so that it leaves no part of the key.
+	if len(text) > maxCause {
+		text = strings.ToValidUTF8(text[:maxCause], "") + "..."
+	}
 	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, ctxErr) {
 			return &contextError{text: text, err: ctxErr}

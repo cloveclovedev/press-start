@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/mkuri/press-start/internal/core/calendar"
+	"github.com/mkuri/press-start/internal/core/monitor"
 	"github.com/mkuri/press-start/internal/core/settings"
 	"github.com/mkuri/press-start/internal/platform/alsa"
 )
@@ -53,6 +56,7 @@ type playerCall struct {
 }
 
 // fakePlayer records its calls. Play takes the length on the fake clock.
+// Each Play returns the next error of playErrs, and playErr after the last one.
 // With stopInPlay, Play cancels the run, as a stop of the service does, and
 // returns the context error wrapped like the alsa Player does.
 type fakePlayer struct {
@@ -60,6 +64,7 @@ type fakePlayer struct {
 	calls      []playerCall
 	volumeErr  error
 	playErr    error
+	playErrs   []error
 	stopInPlay bool
 }
 
@@ -76,6 +81,9 @@ func (p *fakePlayer) Play(ctx context.Context, file string, length time.Duration
 		return fmt.Errorf("alsa: play %s: %w", file, ctx.Err())
 	}
 	p.clock.now = p.clock.now.Add(length)
+	if n := len(p.plays()); n <= len(p.playErrs) {
+		return p.playErrs[n-1]
+	}
 	return p.playErr
 }
 
@@ -512,4 +520,144 @@ func TestSchedulerNoCountedEventAndNoAlarmNeverPlays(t *testing.T) {
 	if len(f.player.calls) != 0 {
 		t.Fatalf("player calls = %+v, want none", f.player.calls)
 	}
+}
+
+// fakeReporter records its calls, a Fail as "fail <kind>: <detail>" and a
+// Clear as "clear <kind>".
+type fakeReporter struct{ calls []string }
+
+func (r *fakeReporter) Fail(kind, detail string) {
+	r.calls = append(r.calls, "fail "+kind+": "+detail)
+}
+
+func (r *fakeReporter) Clear(kind string) {
+	r.calls = append(r.calls, "clear "+kind)
+}
+
+func TestSchedulerReportsSound(t *testing.T) {
+	const failed = "fail alarm sound failed: mpv exited"
+	const cleared = "clear alarm sound failed"
+	playErr := errors.New("mpv exited")
+	tests := []struct {
+		name   string
+		end    time.Time
+		player *fakePlayer
+		want   []string
+	}{
+		{"play fails", at(14, 7, 0, 0), &fakePlayer{playErr: playErr}, []string{failed}},
+		{"later run plays", at(15, 7, 0, 0), &fakePlayer{playErrs: []error{playErr, nil}}, []string{failed, cleared}},
+		{"service stops", at(14, 7, 0, 0), &fakePlayer{stopInPlay: true}, nil},
+		{"volume fails", at(14, 7, 0, 0), &fakePlayer{volumeErr: errors.New("amixer failed")}, []string{cleared}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			clock := &fakeClock{now: at(14, 6, 0, 0), end: tt.end, cancel: cancel}
+			tt.player.clock = clock
+			reporter := &fakeReporter{}
+			s := &Scheduler{
+				Clock: clock,
+				Settings: sourceFunc(func() settings.Settings {
+					return settings.Settings{Alarm: alarmAt(6, 30)}
+				}),
+				Player:   tt.player,
+				Reporter: reporter,
+				Logger:   slog.New(slog.DiscardHandler),
+				Location: tokyo,
+			}
+			if err := s.Run(ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run = %v, want %v", err, context.Canceled)
+			}
+			if !slices.Equal(reporter.calls, tt.want) {
+				t.Errorf("reports = %q, want %q", reporter.calls, tt.want)
+			}
+		})
+	}
+}
+
+// silentNotifier never answers, also when the send is stopped, until release
+// closes.
+type silentNotifier struct {
+	release chan struct{}
+	calls   int
+}
+
+func (n *silentNotifier) Success(context.Context) error {
+	n.calls++
+	<-n.release
+	return nil
+}
+
+func (n *silentNotifier) Fail(ctx context.Context, _ string) error {
+	return n.Success(ctx)
+}
+
+// bubblePlayer records the start of each Play, takes the length on the fake
+// time of a bubble, and fails.
+type bubblePlayer struct {
+	clock Clock
+	plays []time.Time
+}
+
+func (*bubblePlayer) SetVolume(context.Context, int) error { return nil }
+
+func (p *bubblePlayer) Play(_ context.Context, _ string, length time.Duration) error {
+	p.plays = append(p.plays, p.clock.Now())
+	time.Sleep(length)
+	return errors.New("mpv exited")
+}
+
+func TestSchedulerNeverAnsweringMonitorStillRings(t *testing.T) {
+	// The time of the bubble moves also while a report waits, so a scheduler
+	// that waits for the monitor rings late or never.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		clock := newBubbleClock(at(14, 6, 0, 0))
+		source := sourceFunc(func() settings.Settings {
+			return settings.Settings{
+				Alarm:   alarmAt(6, 30),
+				Monitor: settings.Monitor{Interval: 5 * time.Minute},
+			}
+		})
+		logger := slog.New(slog.DiscardHandler)
+		notifier := &silentNotifier{release: make(chan struct{})}
+		m := monitor.New(clock, source, notifier, logger)
+		done := make(chan error)
+		go func() { done <- m.Run(ctx) }()
+		synctest.Wait()
+		if notifier.calls != 1 {
+			t.Fatalf("notifier calls = %d, want 1 that does not answer", notifier.calls)
+		}
+
+		// The first run reports its failure to the stuck monitor. The second
+		// run must still ring.
+		time.AfterFunc(25*time.Hour, cancel)
+		player := &bubblePlayer{clock: clock}
+		s := &Scheduler{
+			Clock:    clock,
+			Settings: source,
+			Player:   player,
+			Reporter: m,
+			Logger:   logger,
+			Location: tokyo,
+		}
+		if err := s.Run(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Scheduler.Run = %v, want %v", err, context.Canceled)
+		}
+		synctest.Wait()
+		if notifier.calls != 1 {
+			t.Errorf("notifier calls = %d, want only the one that does not answer", notifier.calls)
+		}
+		close(notifier.release)
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("Monitor.Run = %v, want %v", err, context.Canceled)
+		}
+		if len(player.plays) != 2 {
+			t.Fatalf("Play calls = %d, want 2: %v", len(player.plays), player.plays)
+		}
+		checkStart(t, player.plays[0], at(14, 6, 30, 0))
+		checkStart(t, player.plays[1], at(15, 6, 30, 0))
+	})
 }

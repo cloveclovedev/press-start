@@ -7,11 +7,15 @@ import (
 	"time"
 
 	"github.com/mkuri/press-start/internal/core/calendar"
+	"github.com/mkuri/press-start/internal/core/monitor"
 	"github.com/mkuri/press-start/internal/core/settings"
 )
 
 // CheckInterval is how often the scheduler decides the wake time.
 const CheckInterval = 15 * time.Second
+
+// soundFailed is the kind of the failure of an alarm sound that does not play.
+const soundFailed = "alarm sound failed"
 
 // Clock tells the time and waits. Tests replace it so that they take no real
 // time.
@@ -52,7 +56,10 @@ type Scheduler struct {
 	// Events gives the calendar events. Nil means no events.
 	Events EventSource
 	Player Player
-	Logger *slog.Logger
+	// Reporter takes the failure of an alarm sound that does not play. Nil
+	// means no reports.
+	Reporter monitor.Reporter
+	Logger   *slog.Logger
 	// Location is the time zone of the wake time.
 	Location *time.Location
 
@@ -122,7 +129,9 @@ func (s *Scheduler) check(ctx context.Context) {
 // wakeUp is the wake-up run: it sets the volume, then plays the alarm sound
 // for its length. The sound plays also when the volume cannot be set. When
 // the run ends because the service stops, the sound stopped as expected, so
-// the record is a stop and not a failure.
+// the record is a stop and not a failure. The Reporter gets a failure of the
+// sound, which lasts until a later run plays the sound. A stop reports
+// nothing, because it tells nothing about the sound.
 func (s *Scheduler) wakeUp(ctx context.Context, date settings.Date, a settings.Alarm) {
 	s.record(ctx, slog.LevelInfo, "alarm sound started", "date", date.String())
 	if err := s.Player.SetVolume(ctx, a.Volume); err != nil {
@@ -133,7 +142,12 @@ func (s *Scheduler) wakeUp(ctx context.Context, date settings.Date, a settings.A
 			s.record(ctx, slog.LevelInfo, "alarm sound stopped", "reason", "service stopping")
 		} else {
 			s.record(ctx, slog.LevelError, "play failed", "error", err)
+			if s.Reporter != nil {
+				s.Reporter.Fail(soundFailed, err.Error())
+			}
 		}
+	} else if s.Reporter != nil {
+		s.Reporter.Clear(soundFailed)
 	}
 	s.record(ctx, slog.LevelInfo, "alarm sound ended", "date", date.String())
 }

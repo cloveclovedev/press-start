@@ -23,6 +23,8 @@ import (
 // not answer must not hold up the service.
 const Timeout = 10 * time.Second
 
+var errPingURL = errors.New("healthchecks: the ping URL is not an absolute HTTP URL with a path")
+
 // Client sends pings to one check.
 type Client struct {
 	successURL string
@@ -39,14 +41,17 @@ type Client struct {
 // not an absolute HTTP URL with a path.
 func New(pingURL string) (*Client, error) {
 	u, err := url.Parse(strings.TrimSpace(pingURL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || strings.Trim(u.Path, "/") == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		// The text of a parse error quotes parts of the URL.
-		return nil, errors.New("healthchecks: the ping URL is not an absolute HTTP URL with a path")
+		return nil, errPingURL
 	}
 	// JoinPath cleans the path, so that both URLs have the same base.
 	u = u.JoinPath()
 	u.Path = strings.TrimSuffix(u.Path, "/")
 	u.RawPath = strings.TrimSuffix(u.RawPath, "/")
+	if u.Path == "" {
+		return nil, errPingURL
+	}
 	return &Client{
 		successURL: u.String(),
 		// A query string stays after the path.

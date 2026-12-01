@@ -108,6 +108,8 @@ func TestNewRejectsAnInvalidURLWithoutItsText(t *testing.T) {
 		"https://:80/secret-key",
 		"https://hc-ping.com",
 		"https://hc-ping.com/",
+		"https://hc-ping.com/.",
+		"https://hc-ping.com/secret-key/..",
 		"https://hc-ping.com/%zzsecret-key",
 		"https://hc-ping.com:secret-key/",
 	} {

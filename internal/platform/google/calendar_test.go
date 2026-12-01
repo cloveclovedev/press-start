@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -94,7 +96,7 @@ func answer(w http.ResponseWriter, status int, body string) {
 
 // answerItems answers with a page that holds the given JSON events.
 func answerItems(w http.ResponseWriter, items ...string) {
-	answer(w, http.StatusOK, `{"items":[`+strings.Join(items, ",")+`]}`)
+	answer(w, http.StatusOK, `{"kind":"calendar#events","items":[`+strings.Join(items, ",")+`]}`)
 }
 
 func timed(start string) string {
@@ -109,8 +111,8 @@ func wantNoPrivateText(t *testing.T, err error) {
 		t.Fatal("err = nil")
 	}
 	for _, private := range []string{
-		testID, url.PathEscape(testID), url.QueryEscape(testID), "group.example", "the-title", "98765432109876543210",
-		"the-refresh-token", "the-access-token", "http://",
+		testID, url.PathEscape(testID), url.QueryEscape(testID), "team", "group.example", "the-title", "98765432109876543210",
+		"the-refresh-token", "the-access-token", "http://", "127.0.0.1", os.TempDir(),
 	} {
 		if strings.Contains(err.Error(), private) {
 			t.Errorf("error %q holds %q", err, private)
@@ -139,6 +141,9 @@ func TestCalendarSourceReadsEachListedCalendar(t *testing.T) {
 	for _, q := range f.queries {
 		if q.Get("singleEvents") != "true" || q.Get("orderBy") != "startTime" {
 			t.Errorf("query = %v", q)
+		}
+		if got := q.Get("fields"); got != "kind,nextPageToken,items(start,transparency,attendees(self,responseStatus))" {
+			t.Errorf("fields = %q", got)
 		}
 		if q.Get("timeMin") != "2030-01-09T23:59:59+09:00" || q.Get("timeMax") != "2030-01-12T00:00:00+09:00" {
 			t.Errorf("timeMin = %q, timeMax = %q", q.Get("timeMin"), q.Get("timeMax"))
@@ -196,7 +201,7 @@ func TestCalendarSourceMarksEvents(t *testing.T) {
 func TestCalendarSourceReadsEachPage(t *testing.T) {
 	f := newFakeGoogle(t, nil, func(w http.ResponseWriter, r *http.Request, id string) {
 		if r.URL.Query().Get("pageToken") == "" {
-			answer(w, http.StatusOK, `{"items":[`+timed("2030-01-10T09:00:00+09:00")+`],"nextPageToken":"two"}`)
+			answer(w, http.StatusOK, `{"kind":"calendar#events","items":[`+timed("2030-01-10T09:00:00+09:00")+`],"nextPageToken":"two"}`)
 			return
 		}
 		answerItems(w, timed("2030-01-11T09:00:00+09:00"))
@@ -281,7 +286,10 @@ func TestCalendarSourceTokenFailuresThatAreNotTheEndOfTheToken(t *testing.T) {
 		}, "status 503"},
 		"broken JSON": {func(w http.ResponseWriter, r *http.Request) {
 			answer(w, http.StatusOK, "the-access-token")
-		}, "oauth2: cannot parse json"},
+		}, "the answer holds no valid access token"},
+		"broken value": {func(w http.ResponseWriter, r *http.Request) {
+			answer(w, http.StatusOK, `{"access_token":"x","expires_in":"the-title"}`)
+		}, "the answer holds no valid access token"},
 		"redirect": {func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/elsewhere", http.StatusFound)
 		}, "status 302"},
@@ -301,23 +309,54 @@ func TestCalendarSourceTokenFailuresThatAreNotTheEndOfTheToken(t *testing.T) {
 }
 
 func TestCalendarSourceGetsANewAccessTokenAfterA401(t *testing.T) {
+	revoked := false
 	ended := false
 	f := newFakeGoogle(t, func(w http.ResponseWriter, r *http.Request) {
 		if ended {
 			answer(w, http.StatusBadRequest, `{"error":"invalid_grant"}`)
 			return
 		}
+		revoked = false
 		answer(w, http.StatusOK, `{"access_token":"the-access-token","token_type":"Bearer","expires_in":3600}`)
 	}, func(w http.ResponseWriter, r *http.Request, id string) {
+		if revoked {
+			answer(w, http.StatusUnauthorized, `{"error":{"code":401,"errors":[{"reason":"authError"}]}}`)
+			return
+		}
+		answerItems(w, timed("2030-01-10T09:00:00+09:00"))
+	})
+	read := func() error {
+		_, err := f.source.Events(context.Background(), nil, from, to)
+		return err
+	}
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	revoked = true
+	if err := read(); err != nil {
+		t.Errorf("revoked access token: err = %v", err)
+	}
+	if f.tokenCalls != 2 {
+		t.Errorf("token requests = %d, want 2", f.tokenCalls)
+	}
+	revoked, ended = true, true
+	if err := read(); !errors.Is(err, calendar.ErrTokenExpired) {
+		t.Errorf("revoked authorization: err = %v, want ErrTokenExpired", err)
+	}
+}
+
+func TestCalendarSourceDoesNotRepeatA401OfANewAccessToken(t *testing.T) {
+	f := newFakeGoogle(t, nil, func(w http.ResponseWriter, r *http.Request, id string) {
 		answer(w, http.StatusUnauthorized, `{"error":{"code":401,"errors":[{"reason":"authError"}]}}`)
 	})
-	_, err := f.source.Events(context.Background(), nil, from, to)
-	if err == nil || errors.Is(err, calendar.ErrTokenExpired) {
-		t.Errorf("first read: err = %v", err)
+	for range 2 {
+		events, err := f.source.Events(context.Background(), nil, from, to)
+		if events != nil || err == nil || !strings.Contains(err.Error(), "status 401, authError") {
+			t.Errorf("events = %v, err = %v", events, err)
+		}
 	}
-	ended = true
-	if _, err := f.source.Events(context.Background(), nil, from, to); !errors.Is(err, calendar.ErrTokenExpired) {
-		t.Errorf("second read: err = %v, want ErrTokenExpired", err)
+	if f.tokenCalls != 2 || len(f.listed) != 2 {
+		t.Errorf("token requests = %d, reads = %d, want 2 each", f.tokenCalls, len(f.listed))
 	}
 }
 
@@ -329,13 +368,10 @@ func TestCalendarSourceRequestFailureHoldsNoCalendarID(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	_, err := f.source.Events(context.Background(), []string{"a@example", testID}, from, to)
+	_, err := f.source.Events(context.Background(), []string{testID, "a@example"}, from, to)
 	wantNoPrivateText(t, err)
 	if !strings.Contains(err.Error(), "read calendar 1 of 2") || !strings.Contains(err.Error(), "connection refused") {
 		t.Errorf("err = %v, want the position and the cause", err)
-	}
-	if strings.Contains(err.Error(), "a@example") {
-		t.Errorf("error %q holds the calendar ID", err)
 	}
 }
 
@@ -385,33 +421,74 @@ func TestCalendarSourceOneFailureFailsTheRead(t *testing.T) {
 }
 
 func TestCalendarSourceBrokenAnswerHoldsNoContent(t *testing.T) {
-	for name, body := range map[string]string{
-		"no start":     `{"items":[{"summary":"the-title"}]}`,
-		"broken start": `{"items":[{"summary":"the-title","start":{"dateTime":"the-title"}}]}`,
-		"wrong type":   `{"items":[{"summary":"the-title","start":"the-title"}]}`,
-		"large number": `{"items":[{"sequence":98765432109876543210}]}`,
-		"no JSON":      `the-title`,
-		"cut off":      `{"items":[{"summary":"the-title`,
+	const kind = `"kind":"calendar#events"`
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		want   string
+	}{
+		"no start":     {http.StatusOK, `{` + kind + `,"items":[{"summary":"the-title"}]}`, "an event has no valid start"},
+		"broken start": {http.StatusOK, `{` + kind + `,"items":[{"start":{"dateTime":"the-title"}}]}`, "an event has no valid start"},
+		"wrong type":   {http.StatusOK, `{` + kind + `,"items":[{"start":"the-title"}]}`, "the answer is not the expected JSON"},
+		"large number": {http.StatusOK, `{` + kind + `,"items":[{"sequence":98765432109876543210}]}`, "the answer is not the expected JSON"},
+		"no JSON":      {http.StatusOK, `the-title`, "the answer is not the expected JSON"},
+		"cut off":      {http.StatusOK, `{` + kind + `,"items":[{"summary":"the-title`, "the answer is not the expected JSON"},
+		"null":         {http.StatusOK, `null`, "the answer is not an event list"},
+		"empty object": {http.StatusOK, `{}`, "the answer is not an event list"},
+		"other kind":   {http.StatusOK, `{"kind":"the-title"}`, "the answer is not an event list"},
+		"no content":   {http.StatusNoContent, ``, "the answer is not an event list"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newFakeGoogle(t, nil, func(w http.ResponseWriter, r *http.Request, id string) { answer(w, http.StatusOK, body) })
-			_, err := f.source.Events(context.Background(), []string{testID}, from, to)
+			f := newFakeGoogle(t, nil, func(w http.ResponseWriter, r *http.Request, id string) { answer(w, tc.status, tc.body) })
+			events, err := f.source.Events(context.Background(), []string{testID}, from, to)
 			wantNoPrivateText(t, err)
+			if events != nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("events = %v, err = %v, want %q", events, err, tc.want)
+			}
 		})
 	}
 }
 
+func TestCalendarSourceNetworkErrorHoldsNoAddress(t *testing.T) {
+	addr := &net.TCPAddr{IP: net.IPv4(192, 0, 2, 7), Port: 1234}
+	refused := &net.OpError{Op: "dial", Net: "tcp", Source: addr, Addr: addr, Err: syscall.ECONNREFUSED}
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"operation":   {refused, "connection refused"},
+		"proxy":       {&net.OpError{Op: "proxyconnect", Net: "tcp", Err: refused}, "connection refused"},
+		"no host":     {&net.DNSError{Err: "no such host", Name: "x.example", Server: "192.0.2.7:53", IsNotFound: true}, "DNS lookup: no such host"},
+		"DNS timeout": {&net.DNSError{Err: "read udp 192.0.2.7:1->192.0.2.7:53: i/o timeout", Name: "x.example", Server: "192.0.2.7:53", IsTimeout: true}, "DNS lookup: timeout"},
+		"DNS other":   {&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "read udp 192.0.2.7:1->192.0.2.7:53", Server: "192.0.2.7:53"}}, "DNS lookup failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeGoogle(t, nil, nil)
+			f.source.http.Transport = roundTripper(func(*http.Request) (*http.Response, error) { return nil, tc.err })
+			_, err := f.source.Events(context.Background(), nil, from, to)
+			wantNoPrivateText(t, err)
+			if want := "google: get an access token: " + tc.want; err.Error() != want {
+				t.Errorf("err = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestCalendarSourceRedactsARepeatedCalendarID(t *testing.T) {
 	// The text of this failure quotes the header of the answer.
 	f := newFakeGoogle(t, nil, func(w http.ResponseWriter, r *http.Request, id string) {
-		w.Header().Set("Location", "http://[/"+url.PathEscape(id)+"/"+url.QueryEscape(id)+"/the-access-token")
+		w.Header().Set("Location", "http://[/"+url.PathEscape(id)+"/"+url.QueryEscape(id)+r.RequestURI+"/the-access-token")
 		w.WriteHeader(http.StatusFound)
 	})
 	_, err := f.source.Events(context.Background(), []string{testID}, from, to)
 	if err == nil {
 		t.Fatal("err = nil")
 	}
-	for _, private := range []string{testID, url.PathEscape(testID), url.QueryEscape(testID), "the-access-token"} {
+	for _, private := range []string{"team", "group.example", "the-access-token"} {
 		if strings.Contains(err.Error(), private) {
 			t.Errorf("error %q holds %q", err, private)
 		}
@@ -424,21 +501,23 @@ func TestCalendarSourceTriesTheFilesAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fails := func(when string) {
+	fails := func(want string) {
 		t.Helper()
-		if _, err := f.source.Events(context.Background(), nil, from, to); err == nil {
-			t.Errorf("%s: err = nil", when)
+		_, err := f.source.Events(context.Background(), nil, from, to)
+		wantNoPrivateText(t, err)
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
 		}
 	}
 	os.Remove(f.source.clientFile)
-	fails("no client file")
+	fails("read OAuth client: no such file")
 	writeFile(t, f.source.clientFile, "client")
-	fails("broken client file")
+	fails("parse OAuth client")
 	writeFile(t, f.source.clientFile, string(client))
 	os.Remove(f.source.tokenFile)
-	fails("no token file")
+	fails("read refresh token: no such file")
 	writeFile(t, f.source.tokenFile, "\n")
-	fails("empty token file")
+	fails("read refresh token: the file is empty")
 	if f.tokenCalls != 0 {
 		t.Errorf("token requests = %d, want 0", f.tokenCalls)
 	}

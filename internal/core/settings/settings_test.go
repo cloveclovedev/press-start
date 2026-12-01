@@ -99,13 +99,17 @@ func TestParseDefaultLength(t *testing.T) {
 	}
 }
 
-func TestParseLongestReadInterval(t *testing.T) {
-	s, err := Parse([]byte("[alarm]\nsound_file = \"a.wav\"\nvolume = 0\n[calendar]\nread_interval = \"24h\"\n"))
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	if s.Calendar.ReadInterval != 24*time.Hour {
-		t.Errorf("ReadInterval = %v, want 24h0m0s", s.Calendar.ReadInterval)
+func TestParseReadIntervalLimits(t *testing.T) {
+	for value, want := range map[string]time.Duration{"1m": time.Minute, "24h": 24 * time.Hour} {
+		t.Run(value, func(t *testing.T) {
+			s, err := Parse([]byte("[alarm]\nsound_file = \"a.wav\"\nvolume = 0\n[calendar]\nread_interval = \"" + value + "\"\n"))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if s.Calendar.ReadInterval != want {
+				t.Errorf("ReadInterval = %v, want %v", s.Calendar.ReadInterval, want)
+			}
+		})
 	}
 }
 
@@ -144,6 +148,7 @@ func TestParseInvalid(t *testing.T) {
 		{"negative lead time", base + "[calendar]\nlead_time = \"-5m\"\n", "calendar.lead_time"},
 		{"bad lead time", base + "[calendar]\nlead_time = \"ten\"\n", "calendar.lead_time"},
 		{"zero read interval", base + "[calendar]\nread_interval = \"0s\"\n", "calendar.read_interval"},
+		{"read interval too short", base + "[calendar]\nread_interval = \"59s\"\n", "calendar.read_interval"},
 		{"read interval too long", base + "[calendar]\nread_interval = \"24h0m1s\"\n", "calendar.read_interval"},
 		{"bad read interval", base + "[calendar]\nread_interval = \"often\"\n", "calendar.read_interval"},
 		{"empty calendar ID", base + "[calendar]\ncalendars = [\"primary\", \"\"]\n", "calendar.calendars[1]"},

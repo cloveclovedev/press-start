@@ -26,6 +26,11 @@ const DefaultLeadTime = 10 * time.Minute
 // none.
 const DefaultReadInterval = 15 * time.Minute
 
+// MinReadInterval is the shortest read interval. A read that takes longer
+// than the interval is stopped, so a shorter interval leaves a slow calendar
+// no time to answer.
+const MinReadInterval = time.Minute
+
 // MaxReadInterval is the longest read interval. A read covers today and
 // tomorrow, so a longer interval leaves days without a read.
 const MaxReadInterval = 24 * time.Hour
@@ -218,8 +223,8 @@ func Parse(data []byte) (Settings, error) {
 		if err != nil {
 			return Settings{}, fmt.Errorf("calendar.read_interval: %w", err)
 		}
-		if d <= 0 {
-			return Settings{}, fmt.Errorf("calendar.read_interval: %s is not more than 0", d)
+		if d < MinReadInterval {
+			return Settings{}, fmt.Errorf("calendar.read_interval: %s is less than %s", d, MinReadInterval)
 		}
 		if d > MaxReadInterval {
 			return Settings{}, fmt.Errorf("calendar.read_interval: %s is more than %s", d, MaxReadInterval)

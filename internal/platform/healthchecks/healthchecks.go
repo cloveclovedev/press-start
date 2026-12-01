@@ -4,7 +4,9 @@
 // The client uses the Pinging API (https://healthchecks.io/docs/http_api/):
 // a GET to the ping URL is a success, and a POST to the ping URL with the
 // suffix "/fail" is a failure. The path of the ping URL holds the key of
-// the check, so no error of this package holds the key.
+// the check, so no error of this package holds the key. The package finds the
+// key as the ping URL spells it, plain or percent-encoded. It does not find a
+// key that a broken answer spells in another way.
 package healthchecks
 
 import (

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#444"/></marker>
+    <marker id="r" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#d62728"/></marker>
+  </defs>
+  <rect width="760" height="300" fill="#ffffff"/>
+  <text x="180" y="28" font-size="16" font-weight="bold" text-anchor="middle">Before</text>
+  <text x="565" y="28" font-size="16" font-weight="bold" text-anchor="middle">After</text>
+  <line x1="375" y1="15" x2="375" y2="285" stroke="#bbb" stroke-dasharray="4,4"/>
+
+  <rect x="20" y="60" width="140" height="50" rx="6" fill="#f2f2f2" stroke="#444"/>
+  <text x="90" y="82" text-anchor="middle">settings.Store</text>
+  <text x="90" y="99" text-anchor="middle" font-size="11">Current()</text>
+  <rect x="215" y="60" width="140" height="50" rx="6" fill="#f2f2f2" stroke="#444"/>
+  <text x="285" y="82" text-anchor="middle">log</text>
+  <text x="285" y="99" text-anchor="middle" font-size="11">settings unreadable</text>
+  <line x1="160" y1="85" x2="213" y2="85" stroke="#444" marker-end="url(#a)"/>
+  <text x="187" y="135" text-anchor="middle" font-size="11">full error text, once</text>
+  <text x="187" y="150" text-anchor="middle" font-size="11">per unreadable period</text>
+
+  <rect x="400" y="60" width="140" height="50" rx="6" fill="#f2f2f2" stroke="#444"/>
+  <text x="470" y="82" text-anchor="middle">settings.Store</text>
+  <text x="470" y="99" text-anchor="middle" font-size="11">Current()</text>
+  <rect x="600" y="60" width="140" height="50" rx="6" fill="#f2f2f2" stroke="#444"/>
+  <text x="670" y="82" text-anchor="middle">log</text>
+  <text x="670" y="99" text-anchor="middle" font-size="11">settings unreadable</text>
+  <line x1="540" y1="85" x2="598" y2="85" stroke="#444" marker-end="url(#a)"/>
+  <text x="569" y="76" text-anchor="middle" font-size="11">full text</text>
+
+  <rect x="600" y="180" width="140" height="60" rx="6" fill="#fdecea" stroke="#d62728" stroke-width="2"/>
+  <text x="670" y="203" text-anchor="middle" fill="#d62728">Reporter</text>
+  <text x="670" y="220" text-anchor="middle" font-size="11" fill="#d62728">(optional, SetReporter)</text>
+  <path d="M470,110 L470,200 L598,200" fill="none" stroke="#d62728" stroke-width="2" marker-end="url(#r)"/>
+  <path d="M480,110 L480,225 L598,225" fill="none" stroke="#d62728" stroke-width="2" marker-end="url(#r)"/>
+  <text x="485" y="195" font-size="11" fill="#d62728">Fail: known key + reason</text>
+  <text x="485" y="250" font-size="11" fill="#d62728">Clear: readable again</text>
+  <text x="400" y="278" font-size="11" fill="#d62728">paths, values, unknown keys become [redacted]</text>
+</svg>

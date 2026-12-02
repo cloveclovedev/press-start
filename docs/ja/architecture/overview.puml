@@ -1,0 +1,40 @@
+@startuml overview
+title Packages of press-start
+skinparam shadowing false
+skinparam componentStyle rectangle
+
+package "cmd" {
+  [cmd/press-start] as main
+}
+package "internal" {
+  [internal/alarm\n(Scheduler, Poller)] as alarm
+  package "core" {
+    [internal/core/settings] as settings
+    [internal/core/calendar] as calendar
+    [internal/core/monitor] as monitor
+  }
+  package "platform" {
+    [internal/platform/alsa] as alsa
+    [internal/platform/google] as google
+    [internal/platform/healthchecks] as hc
+  }
+}
+node "Container files (read-only)" {
+  file "/config/settings.toml" as settingsFile
+  file "/run/secrets/google_client\n/run/secrets/google_token" as secrets
+}
+cloud "Google Calendar API" as gcal
+
+main --> alarm : starts Poller and Scheduler
+main --> settings : loads
+main --> alsa : player
+main --> google : calendar source
+alarm --> settings : reads
+alarm --> calendar : Source, Event
+alarm ..> monitor : Reporter
+google ..|> calendar : implements Source
+google --> secrets : reads at each read
+google --> gcal : Events.List
+settings --> settingsFile : reads
+hc ..> monitor : not wired yet
+@enduml

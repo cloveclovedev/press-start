@@ -106,8 +106,9 @@ func newGoogleSource(cfg config) calendar.Source {
 }
 
 // runWith runs the service with the parts that d makes. The calendar source
-// reads the secret files at each read, so a secret file that is missing or
-// wrong is a failed calendar read and does not stop the service: the wake
+// reads the secret files when it needs a new access token, also after each
+// failed read, so a secret file that is missing or wrong is a failed calendar
+// read and does not stop the service: the wake
 // time then comes from the last events, or from the alarm setting only.
 func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, d deps) error {
 	cfg, err := readConfig(getenv)

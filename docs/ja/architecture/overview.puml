@@ -33,7 +33,7 @@ alarm --> settings : reads
 alarm --> calendar : Source, Event
 alarm ..> monitor : Reporter
 google ..|> calendar : implements Source
-google --> secrets : reads at each read
+google --> secrets : reads for a new access token
 google --> gcal : Events.List
 settings --> settingsFile : reads
 hc ..> monitor : not wired yet

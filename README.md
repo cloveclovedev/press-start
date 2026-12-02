@@ -46,9 +46,11 @@ and `0644` on the files.
 Compose mounts each secret read-only at `/run/secrets/<name>`, and gives the
 service only the paths, in `PRESS_START_GOOGLE_CLIENT_FILE` and
 `PRESS_START_GOOGLE_TOKEN_FILE`. No secret value is in the environment. The
-host must let UID 10001 read both secret files. The service reads the files
-at each calendar read. A file that is missing or wrong does not stop the
-service: it records `calendar read failed`, decides the wake time from the
+host must let UID 10001 read both secret files. Both host files must exist,
+or `docker compose up` does not start the container. The service reads the
+files when it needs a new access token (about once an hour), and after each
+failed calendar read. A file in the container that is unreadable or wrong
+does not stop the service: it records `calendar read failed`, decides the wake time from the
 last events that it read (with none, from the alarm setting only), and tries
 the file again at the next read.
 

@@ -139,40 +139,43 @@ func TestParseInvalid(t *testing.T) {
 		name    string
 		file    string
 		wantKey string
+		// wantDetail names only the known key and the reason, because the
+		// detail leaves the home server.
+		wantDetail string
 	}{
-		{"unknown top key", base + "[other]\nx = 1\n", "other"},
-		{"unknown alarm key", "[alarm]\nsound_file = \"a.mp3\"\nvolume = 50\nloud = true\n", "alarm.loud"},
-		{"bad time hour", base + "[alarm.weekdays]\nmonday = \"24:00\"\n", "alarm.weekdays.monday"},
-		{"bad time minute", base + "[alarm.weekdays]\nfriday = \"07:60\"\n", "alarm.weekdays.friday"},
-		{"bad time form", base + "[alarm.weekdays]\nmonday = \"7:00\"\n", "alarm.weekdays.monday"},
-		{"bad time word", base + "[alarm.weekdays]\nmonday = \"off\"\n", "alarm.weekdays.monday"},
-		{"bad date time", base + "[alarm.dates]\n\"2026-12-24\" = \"25:00\"\n", "alarm.dates.\"2026-12-24\""},
-		{"bad date", base + "[alarm.dates]\n\"2026-02-30\" = \"07:00\"\n", "alarm.dates.\"2026-02-30\""},
-		{"bad date form", base + "[alarm.dates]\n\"12/24\" = \"07:00\"\n", "alarm.dates.\"12/24\""},
-		{"bad weekday", base + "[alarm.weekdays]\nmon = \"07:00\"\n", "alarm.weekdays.mon"},
-		{"zero length", base + "length = \"0s\"\n", "alarm.length"},
-		{"negative length", base + "length = \"-1m\"\n", "alarm.length"},
-		{"bad length", base + "length = \"three\"\n", "alarm.length"},
-		{"zero lead time", base + "[calendar]\nlead_time = \"0s\"\n", "calendar.lead_time"},
-		{"negative lead time", base + "[calendar]\nlead_time = \"-5m\"\n", "calendar.lead_time"},
-		{"bad lead time", base + "[calendar]\nlead_time = \"ten\"\n", "calendar.lead_time"},
-		{"monitor interval at the gap", base + "[monitor]\ninterval = \"12s\"\n", "monitor.interval"},
-		{"monitor interval below the gap", base + "[monitor]\ninterval = \"5s\"\n", "monitor.interval"},
-		{"negative monitor interval", base + "[monitor]\ninterval = \"-5m\"\n", "monitor.interval"},
-		{"bad monitor interval", base + "[monitor]\ninterval = \"often\"\n", "monitor.interval"},
-		{"unknown monitor key", base + "[monitor]\nurl = \"x\"\n", "monitor.url"},
-		{"zero read interval", base + "[calendar]\nread_interval = \"0s\"\n", "calendar.read_interval"},
-		{"read interval too short", base + "[calendar]\nread_interval = \"59s\"\n", "calendar.read_interval"},
-		{"read interval too long", base + "[calendar]\nread_interval = \"24h0m1s\"\n", "calendar.read_interval"},
-		{"bad read interval", base + "[calendar]\nread_interval = \"often\"\n", "calendar.read_interval"},
-		{"empty calendar ID", base + "[calendar]\ncalendars = [\"primary\", \"\"]\n", "calendar.calendars[1]"},
-		{"calendars not a list", base + "[calendar]\ncalendars = \"primary\"\n", "calendars"},
-		{"unknown calendar key", base + "[calendar]\nlead = \"5m\"\n", "calendar.lead"},
-		{"missing volume", "[alarm]\nsound_file = \"a.mp3\"\n", "alarm.volume"},
-		{"volume too high", "[alarm]\nsound_file = \"a.mp3\"\nvolume = 101\n", "alarm.volume"},
-		{"volume too low", "[alarm]\nsound_file = \"a.mp3\"\nvolume = -1\n", "alarm.volume"},
-		{"bad sound file", "[alarm]\nsound_file = \"a.ogg\"\nvolume = 50\n", "alarm.sound_file"},
-		{"missing sound file", "[alarm]\nvolume = 50\n", "alarm.sound_file"},
+		{"unknown top key", base + "[other]\nx = 1\n", "other", "unknown key [redacted]"},
+		{"unknown alarm key", "[alarm]\nsound_file = \"a.mp3\"\nvolume = 50\nloud = true\n", "alarm.loud", "unknown key alarm.[redacted]"},
+		{"bad time hour", base + "[alarm.weekdays]\nmonday = \"24:00\"\n", "alarm.weekdays.monday", "alarm.weekdays.monday: [redacted] is not \"HH:MM\" or \"none\""},
+		{"bad time minute", base + "[alarm.weekdays]\nfriday = \"07:60\"\n", "alarm.weekdays.friday", "alarm.weekdays.friday: [redacted] is not \"HH:MM\" or \"none\""},
+		{"bad time form", base + "[alarm.weekdays]\nmonday = \"7:00\"\n", "alarm.weekdays.monday", "alarm.weekdays.monday: [redacted] is not \"HH:MM\" or \"none\""},
+		{"bad time word", base + "[alarm.weekdays]\nmonday = \"off\"\n", "alarm.weekdays.monday", "alarm.weekdays.monday: [redacted] is not \"HH:MM\" or \"none\""},
+		{"bad date time", base + "[alarm.dates]\n\"2026-12-24\" = \"25:00\"\n", "alarm.dates.\"2026-12-24\"", "alarm.dates.[redacted]: [redacted] is not \"HH:MM\" or \"none\""},
+		{"bad date", base + "[alarm.dates]\n\"2026-02-30\" = \"07:00\"\n", "alarm.dates.\"2026-02-30\"", "alarm.dates.[redacted]: date is not in the form 2006-01-02"},
+		{"bad date form", base + "[alarm.dates]\n\"12/24\" = \"07:00\"\n", "alarm.dates.\"12/24\"", "alarm.dates.[redacted]: date is not in the form 2006-01-02"},
+		{"bad weekday", base + "[alarm.weekdays]\nmon = \"07:00\"\n", "alarm.weekdays.mon", "alarm.weekdays.[redacted]: unknown weekday"},
+		{"zero length", base + "length = \"0s\"\n", "alarm.length", "alarm.length: [redacted] is not more than 0"},
+		{"negative length", base + "length = \"-1m\"\n", "alarm.length", "alarm.length: [redacted] is not more than 0"},
+		{"bad length", base + "length = \"three\"\n", "alarm.length", "alarm.length: [redacted] is not a duration"},
+		{"zero lead time", base + "[calendar]\nlead_time = \"0s\"\n", "calendar.lead_time", "calendar.lead_time: [redacted] is not more than 0"},
+		{"negative lead time", base + "[calendar]\nlead_time = \"-5m\"\n", "calendar.lead_time", "calendar.lead_time: [redacted] is not more than 0"},
+		{"bad lead time", base + "[calendar]\nlead_time = \"ten\"\n", "calendar.lead_time", "calendar.lead_time: [redacted] is not a duration"},
+		{"monitor interval at the gap", base + "[monitor]\ninterval = \"12s\"\n", "monitor.interval", "monitor.interval: [redacted] is not more than 12s"},
+		{"monitor interval below the gap", base + "[monitor]\ninterval = \"5s\"\n", "monitor.interval", "monitor.interval: [redacted] is not more than 12s"},
+		{"negative monitor interval", base + "[monitor]\ninterval = \"-5m\"\n", "monitor.interval", "monitor.interval: [redacted] is not more than 12s"},
+		{"bad monitor interval", base + "[monitor]\ninterval = \"often\"\n", "monitor.interval", "monitor.interval: [redacted] is not a duration"},
+		{"unknown monitor key", base + "[monitor]\nurl = \"x\"\n", "monitor.url", "unknown key monitor.[redacted]"},
+		{"zero read interval", base + "[calendar]\nread_interval = \"0s\"\n", "calendar.read_interval", "calendar.read_interval: [redacted] is less than 1m0s"},
+		{"read interval too short", base + "[calendar]\nread_interval = \"59s\"\n", "calendar.read_interval", "calendar.read_interval: [redacted] is less than 1m0s"},
+		{"read interval too long", base + "[calendar]\nread_interval = \"24h0m1s\"\n", "calendar.read_interval", "calendar.read_interval: [redacted] is more than 24h0m0s"},
+		{"bad read interval", base + "[calendar]\nread_interval = \"often\"\n", "calendar.read_interval", "calendar.read_interval: [redacted] is not a duration"},
+		{"empty calendar ID", base + "[calendar]\ncalendars = [\"primary\", \"\"]\n", "calendar.calendars[1]", "calendar.calendars[1]: empty calendar ID"},
+		{"calendars not a list", base + "[calendar]\ncalendars = \"primary\"\n", "calendars", "parse settings file: line 5: calendar.calendars: cannot decode the TOML"},
+		{"unknown calendar key", base + "[calendar]\nlead = \"5m\"\n", "calendar.lead", "unknown key calendar.[redacted]"},
+		{"missing volume", "[alarm]\nsound_file = \"a.mp3\"\n", "alarm.volume", "alarm.volume: missing"},
+		{"volume too high", "[alarm]\nsound_file = \"a.mp3\"\nvolume = 101\n", "alarm.volume", "alarm.volume: [redacted] is not from 0 to 100"},
+		{"volume too low", "[alarm]\nsound_file = \"a.mp3\"\nvolume = -1\n", "alarm.volume", "alarm.volume: [redacted] is not from 0 to 100"},
+		{"bad sound file", "[alarm]\nsound_file = \"a.ogg\"\nvolume = 50\n", "alarm.sound_file", "alarm.sound_file: [redacted] is not an .mp3 or .wav file"},
+		{"missing sound file", "[alarm]\nvolume = 50\n", "alarm.sound_file", "alarm.sound_file: [redacted] is not an .mp3 or .wav file"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -182,6 +185,9 @@ func TestParseInvalid(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.wantKey) {
 				t.Errorf("error %q does not name %s", err, tt.wantKey)
+			}
+			if got := errorDetail(err); got != tt.wantDetail {
+				t.Errorf("detail = %q, want %q", got, tt.wantDetail)
 			}
 		})
 	}
@@ -237,6 +243,9 @@ func TestLoadSoundFileNotFound(t *testing.T) {
 	if !strings.Contains(err.Error(), "alarm.sound_file") {
 		t.Errorf("error %q does not name alarm.sound_file", err)
 	}
+	if got, want := errorDetail(err), "alarm.sound_file: stat [redacted]: no such file or directory"; got != want {
+		t.Errorf("detail = %q, want %q", got, want)
+	}
 }
 
 func TestLoadSoundFileNotRegular(t *testing.T) {
@@ -252,6 +261,9 @@ func TestLoadSoundFileNotRegular(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "alarm.sound_file") {
 		t.Errorf("error %q does not name alarm.sound_file", err)
+	}
+	if got, want := errorDetail(err), "alarm.sound_file: [redacted] is not a regular file"; got != want {
+		t.Errorf("detail = %q, want %q", got, want)
 	}
 }
 

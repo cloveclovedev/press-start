@@ -1,5 +1,6 @@
-// Package google holds the code that talks to Google: the OAuth client and
-// the loopback flow that gets the refresh token.
+// Package google holds the code that talks to Google: the OAuth client, the
+// loopback flow that gets the refresh token, and the source of the calendar
+// events.
 //
 // The flow follows the Google guide for installed apps
 // (https://developers.google.com/identity/protocols/oauth2/native-app):

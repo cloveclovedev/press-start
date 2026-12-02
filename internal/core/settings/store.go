@@ -11,7 +11,8 @@ const unreadableKind = "settings file unreadable"
 
 // Reporter takes the start and the end of a failure. A monitor.Reporter is
 // one. The monitor package imports this package, so this package declares
-// the interface itself.
+// the interface itself. Store calls Fail and Clear while it holds its lock,
+// so they must return at once and must not call Store.
 type Reporter interface {
 	Fail(kind, detail string)
 	Clear(kind string)
@@ -27,6 +28,7 @@ type Store struct {
 	mu         sync.Mutex
 	last       Settings
 	unreadable bool
+	detail     string // the detail of the failure while unreadable
 	reporter   Reporter
 }
 
@@ -41,11 +43,16 @@ func NewStore(path string, logger *slog.Logger) (*Store, error) {
 }
 
 // SetReporter makes the store report each change between readable and
-// unreadable to r. A nil r reports nothing.
+// unreadable to r. A nil r reports nothing. When the file is already
+// unreadable, r gets the failure at once, so that the later end of the
+// failure has a start.
 func (st *Store) SetReporter(r Reporter) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.reporter = r
+	if st.unreadable && r != nil {
+		r.Fail(unreadableKind, st.detail)
+	}
 }
 
 // Current reads the settings file again and returns its settings. When the
@@ -55,16 +62,18 @@ func (st *Store) SetReporter(r Reporter) {
 // report names only the known key and the reason, because it leaves the
 // home server.
 func (st *Store) Current() Settings {
-	s, err := Load(st.path)
-
+	// The lock covers the read too. Otherwise a call that read the broken
+	// file could report the failure after a later call reported its end.
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	s, err := Load(st.path)
 	if err != nil {
 		if !st.unreadable {
 			st.logger.Error("settings unreadable", "path", st.path, "error", err)
 			st.unreadable = true
+			st.detail = errorDetail(err)
 			if st.reporter != nil {
-				st.reporter.Fail(unreadableKind, errorDetail(err))
+				st.reporter.Fail(unreadableKind, st.detail)
 			}
 		}
 		return st.last
@@ -74,5 +83,6 @@ func (st *Store) Current() Settings {
 		st.reporter.Clear(unreadableKind)
 	}
 	st.unreadable = false
+	st.detail = ""
 	return s
 }

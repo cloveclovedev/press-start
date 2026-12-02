@@ -251,3 +251,25 @@ func TestStoreWithNilReporter(t *testing.T) {
 		t.Errorf("log has %d settings unreadable lines, want 1", got)
 	}
 }
+
+func TestStoreSetReporterWhileUnreadable(t *testing.T) {
+	f := newStoreFixture(t, volumeFile("10"))
+	st := newTestStore(t, f)
+	writeFile(t, f.path, volumeFile("200"))
+	st.Current()
+
+	r := &fakeReporter{}
+	st.SetReporter(r)
+	st.Current()
+	want := []string{"Fail settings file unreadable: alarm.volume: [redacted] is not from 0 to 100"}
+	if !slices.Equal(r.calls, want) {
+		t.Fatalf("calls after SetReporter while unreadable = %q, want %q", r.calls, want)
+	}
+
+	writeFile(t, f.path, volumeFile("40"))
+	st.Current()
+	want = append(want, "Clear settings file unreadable")
+	if !slices.Equal(r.calls, want) {
+		t.Errorf("calls after the file is readable again = %q, want %q", r.calls, want)
+	}
+}

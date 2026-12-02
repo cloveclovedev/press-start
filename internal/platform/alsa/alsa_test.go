@@ -46,6 +46,8 @@ func TestHelperProcess(t *testing.T) {
 	case "fail":
 		fmt.Fprint(os.Stderr, "cannot open the device")
 		os.Exit(2)
+	case "failquiet":
+		os.Exit(2)
 	case "long":
 		time.Sleep(time.Minute)
 		os.Exit(0)
@@ -94,7 +96,7 @@ func TestPlayArgs(t *testing.T) {
 			if err := p.Play(context.Background(), file, 200*time.Millisecond); err != nil {
 				t.Fatalf("Play: %v", err)
 			}
-			want := []string{"--ao=alsa", "--audio-device=alsa/hw:1,0", "--no-video", "--loop-file=inf", "--really-quiet", file}
+			want := []string{"--ao=alsa", "--audio-device=alsa/hw:1,0", "--no-video", "--osc=no", "--loop-file=inf", "--really-quiet", file}
 			if len(r.names) != 1 || r.names[0] != "mpv" || !reflect.DeepEqual(r.args[0], want) {
 				t.Errorf("commands = %v %v, want mpv %v", r.names, r.args, want)
 			}
@@ -123,6 +125,15 @@ func TestPlayError(t *testing.T) {
 	err := p.Play(context.Background(), "testdata/silence.mp3", time.Minute)
 	if err == nil || !strings.Contains(err.Error(), "cannot open the device") {
 		t.Errorf("Play error = %v, want the output of mpv", err)
+	}
+}
+
+func TestPlayErrorWithoutOutput(t *testing.T) {
+	p := &Player{Device: "default", Runner: &fakeRunner{mode: "failquiet"}}
+	err := p.Play(context.Background(), "testdata/silence.mp3", time.Minute)
+	want := "alsa: mpv gave no reason: exit status 2"
+	if err == nil || err.Error() != want {
+		t.Errorf("Play error = %v, want %q", err, want)
 	}
 }
 

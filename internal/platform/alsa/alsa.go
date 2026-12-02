@@ -6,6 +6,7 @@
 package alsa
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -69,10 +70,14 @@ func (p *Player) Play(ctx context.Context, file string, length time.Duration) er
 	}
 	playCtx, cancel := context.WithTimeout(ctx, length)
 	defer cancel()
+	// The on-screen controller loads fonts also without a video. With no
+	// writable cache directory, Fontconfig then prints its errors ahead of the
+	// reason of ALSA, and the first line of the error must be that reason.
 	cmd := p.runner().Command(playCtx, "mpv",
 		"--ao=alsa",
 		"--audio-device=alsa/"+p.Device,
 		"--no-video",
+		"--osc=no",
 		"--loop-file=inf",
 		"--really-quiet",
 		file,
@@ -88,6 +93,11 @@ func (p *Player) Play(ctx context.Context, file string, length time.Duration) er
 		return nil
 	}
 	if err != nil {
+		// A quiet mpv prints nothing about a sound file that it cannot play.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(bytes.TrimSpace(out)) == 0 {
+			return fmt.Errorf("alsa: mpv gave no reason: %w", err)
+		}
 		return fmt.Errorf("alsa: mpv: %w: %s", err, out)
 	}
 	return fmt.Errorf("alsa: mpv exited before the length of %v", length)

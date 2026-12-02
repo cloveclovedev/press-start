@@ -7,9 +7,13 @@ package settings
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,7 +150,7 @@ var weekdayKeys = map[string]time.Weekday{
 func Load(path string) (Settings, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Settings{}, fmt.Errorf("read settings file: %w", err)
+		return Settings{}, wrong("read settings file: "+pathDetail(err), fmt.Errorf("read settings file: %w", err))
 	}
 	s, err := Parse(data)
 	if err != nil {
@@ -157,10 +161,11 @@ func Load(path string) (Settings, error) {
 	}
 	info, err := os.Stat(s.Alarm.SoundFile)
 	if err != nil {
-		return Settings{}, fmt.Errorf("alarm.sound_file: %w", err)
+		return Settings{}, wrong("alarm.sound_file: "+pathDetail(err), fmt.Errorf("alarm.sound_file: %w", err))
 	}
 	if !info.Mode().IsRegular() {
-		return Settings{}, fmt.Errorf("alarm.sound_file: %q is not a regular file", s.Alarm.SoundFile)
+		return Settings{}, wrong("alarm.sound_file: "+placeholder+" is not a regular file",
+			fmt.Errorf("alarm.sound_file: %q is not a regular file", s.Alarm.SoundFile))
 	}
 	return s, nil
 }
@@ -171,47 +176,49 @@ func Parse(data []byte) (Settings, error) {
 	var f fileSettings
 	md, err := toml.Decode(string(data), &f)
 	if err != nil {
-		return Settings{}, fmt.Errorf("parse settings file: %w", err)
+		return Settings{}, wrong(tomlDetail(err), fmt.Errorf("parse settings file: %w", err))
 	}
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
-		return Settings{}, fmt.Errorf("unknown key %s", undecoded[0])
+		return Settings{}, wrong("unknown key "+unknownKeyDetail(undecoded[0]), fmt.Errorf("unknown key %s", undecoded[0]))
 	}
 
 	a := Alarm{Length: DefaultLength, Dates: map[Date]AlarmSetting{}}
 
 	ext := strings.ToLower(filepath.Ext(f.Alarm.SoundFile))
 	if ext != ".mp3" && ext != ".wav" {
-		return Settings{}, fmt.Errorf("alarm.sound_file: %q is not an .mp3 or .wav file", f.Alarm.SoundFile)
+		return Settings{}, wrong("alarm.sound_file: "+placeholder+" is not an .mp3 or .wav file",
+			fmt.Errorf("alarm.sound_file: %q is not an .mp3 or .wav file", f.Alarm.SoundFile))
 	}
 	a.SoundFile = f.Alarm.SoundFile
 
 	if f.Alarm.Length != nil {
 		d, err := time.ParseDuration(*f.Alarm.Length)
 		if err != nil {
-			return Settings{}, fmt.Errorf("alarm.length: %w", err)
+			return Settings{}, wrong("alarm.length: "+placeholder+" is not a duration", fmt.Errorf("alarm.length: %w", err))
 		}
 		if d <= 0 {
-			return Settings{}, fmt.Errorf("alarm.length: %s is not more than 0", d)
+			return Settings{}, wrong("alarm.length: "+placeholder+" is not more than 0", fmt.Errorf("alarm.length: %s is not more than 0", d))
 		}
 		a.Length = d
 	}
 
 	if f.Alarm.Volume == nil {
-		return Settings{}, errors.New("alarm.volume: missing")
+		err := errors.New("alarm.volume: missing")
+		return Settings{}, wrong(err.Error(), err)
 	}
 	if v := *f.Alarm.Volume; v < 0 || v > 100 {
-		return Settings{}, fmt.Errorf("alarm.volume: %d is not from 0 to 100", v)
+		return Settings{}, wrong("alarm.volume: "+placeholder+" is not from 0 to 100", fmt.Errorf("alarm.volume: %d is not from 0 to 100", v))
 	}
 	a.Volume = *f.Alarm.Volume
 
 	for key, value := range f.Alarm.Weekdays {
 		day, ok := weekdayKeys[key]
 		if !ok {
-			return Settings{}, fmt.Errorf("alarm.weekdays.%s: unknown weekday", key)
+			return Settings{}, wrong("alarm.weekdays."+placeholder+": unknown weekday", fmt.Errorf("alarm.weekdays.%s: unknown weekday", key))
 		}
 		setting, err := parseAlarmSetting(value)
 		if err != nil {
-			return Settings{}, fmt.Errorf("alarm.weekdays.%s: %w", key, err)
+			return Settings{}, wrong("alarm.weekdays."+key+": "+placeholder+badSetting, fmt.Errorf("alarm.weekdays.%s: %w", key, err))
 		}
 		a.Weekdays[day] = setting
 	}
@@ -219,11 +226,12 @@ func Parse(data []byte) (Settings, error) {
 	for key, value := range f.Alarm.Dates {
 		t, err := time.Parse(time.DateOnly, key)
 		if err != nil {
-			return Settings{}, fmt.Errorf("alarm.dates.%q: date is not in the form 2006-01-02", key)
+			return Settings{}, wrong("alarm.dates."+placeholder+": date is not in the form 2006-01-02",
+				fmt.Errorf("alarm.dates.%q: date is not in the form 2006-01-02", key))
 		}
 		setting, err := parseAlarmSetting(value)
 		if err != nil {
-			return Settings{}, fmt.Errorf("alarm.dates.%q: %w", key, err)
+			return Settings{}, wrong("alarm.dates."+placeholder+": "+placeholder+badSetting, fmt.Errorf("alarm.dates.%q: %w", key, err))
 		}
 		a.Dates[Date{Year: t.Year(), Month: t.Month(), Day: t.Day()}] = setting
 	}
@@ -232,29 +240,33 @@ func Parse(data []byte) (Settings, error) {
 	if f.Calendar.LeadTime != nil {
 		d, err := time.ParseDuration(*f.Calendar.LeadTime)
 		if err != nil {
-			return Settings{}, fmt.Errorf("calendar.lead_time: %w", err)
+			return Settings{}, wrong("calendar.lead_time: "+placeholder+" is not a duration", fmt.Errorf("calendar.lead_time: %w", err))
 		}
 		if d <= 0 {
-			return Settings{}, fmt.Errorf("calendar.lead_time: %s is not more than 0", d)
+			return Settings{}, wrong("calendar.lead_time: "+placeholder+" is not more than 0",
+				fmt.Errorf("calendar.lead_time: %s is not more than 0", d))
 		}
 		c.LeadTime = d
 	}
 	if f.Calendar.ReadInterval != nil {
 		d, err := time.ParseDuration(*f.Calendar.ReadInterval)
 		if err != nil {
-			return Settings{}, fmt.Errorf("calendar.read_interval: %w", err)
+			return Settings{}, wrong("calendar.read_interval: "+placeholder+" is not a duration", fmt.Errorf("calendar.read_interval: %w", err))
 		}
 		if d < MinReadInterval {
-			return Settings{}, fmt.Errorf("calendar.read_interval: %s is less than %s", d, MinReadInterval)
+			return Settings{}, wrong(fmt.Sprintf("calendar.read_interval: %s is less than %s", placeholder, MinReadInterval),
+				fmt.Errorf("calendar.read_interval: %s is less than %s", d, MinReadInterval))
 		}
 		if d > MaxReadInterval {
-			return Settings{}, fmt.Errorf("calendar.read_interval: %s is more than %s", d, MaxReadInterval)
+			return Settings{}, wrong(fmt.Sprintf("calendar.read_interval: %s is more than %s", placeholder, MaxReadInterval),
+				fmt.Errorf("calendar.read_interval: %s is more than %s", d, MaxReadInterval))
 		}
 		c.ReadInterval = d
 	}
 	for i, id := range f.Calendar.Calendars {
 		if id == "" {
-			return Settings{}, fmt.Errorf("calendar.calendars[%d]: empty calendar ID", i)
+			err := fmt.Errorf("calendar.calendars[%d]: empty calendar ID", i)
+			return Settings{}, wrong(err.Error(), err)
 		}
 	}
 	// A copy, so that a caller that changes its list leaves the settings as
@@ -265,16 +277,21 @@ func Parse(data []byte) (Settings, error) {
 	if f.Monitor.Interval != nil {
 		d, err := time.ParseDuration(*f.Monitor.Interval)
 		if err != nil {
-			return Settings{}, fmt.Errorf("monitor.interval: %w", err)
+			return Settings{}, wrong("monitor.interval: "+placeholder+" is not a duration", fmt.Errorf("monitor.interval: %w", err))
 		}
 		if d <= MinMonitorGap {
-			return Settings{}, fmt.Errorf("monitor.interval: %s is not more than %s", d, MinMonitorGap)
+			return Settings{}, wrong(fmt.Sprintf("monitor.interval: %s is not more than %s", placeholder, MinMonitorGap),
+				fmt.Errorf("monitor.interval: %s is not more than %s", d, MinMonitorGap))
 		}
 		mon.Interval = d
 	}
 
 	return Settings{Alarm: a, Calendar: c, Monitor: mon}, nil
 }
+
+// badSetting is the reason of the only error of parseAlarmSetting, after the
+// value.
+const badSetting = ` is not "HH:MM" or "none"`
 
 // parseAlarmSetting reads "HH:MM" or "none".
 func parseAlarmSetting(value string) (AlarmSetting, error) {
@@ -298,4 +315,101 @@ func twoDigits(s string) (int, bool) {
 		return 0, false
 	}
 	return int(s[0]-'0')*10 + int(s[1]-'0'), true
+}
+
+// placeholder takes the place of each path, value, and unknown key in the
+// detail of an error.
+const placeholder = "[redacted]"
+
+// fileError is an error of the settings file. Its text names the paths, the
+// values, and the keys of the file, for the log. Its detail is the same
+// error with a placeholder in their place, because the detail leaves the
+// home server, and a mistyped calendar ID or path must not leave with it.
+type fileError struct {
+	err    error
+	detail string
+}
+
+func (e *fileError) Error() string { return e.err.Error() }
+func (e *fileError) Unwrap() error { return e.err }
+
+func wrong(detail string, err error) error {
+	return &fileError{err: err, detail: detail}
+}
+
+// errorDetail returns the detail of an error of Load. The detail names only
+// the known keys and the reason.
+func errorDetail(err error) string {
+	var fe *fileError
+	if errors.As(err, &fe) {
+		return fe.detail
+	}
+	return placeholder
+}
+
+// pathDetail returns the reason of a file error without the path.
+func pathDetail(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Op + " " + placeholder + ": " + pe.Err.Error()
+	}
+	return placeholder
+}
+
+// tomlPosition finds the line and the last key in the text of a TOML decode
+// error that is not a toml.ParseError.
+var tomlPosition = regexp.MustCompile(`^toml: (?:line (\d+) )?\(last key "([^"]*)"\)`)
+
+// tomlDetail returns the detail of a TOML error: the line, the last key when
+// the key is known, and a fixed reason. The message of the TOML library can
+// hold a value of the file, so the detail leaves the message out.
+func tomlDetail(err error) string {
+	var line int
+	var key string
+	var pe toml.ParseError
+	if errors.As(err, &pe) {
+		line, key = pe.Position.Line, pe.LastKey
+	} else if m := tomlPosition.FindStringSubmatch(err.Error()); m != nil {
+		line, _ = strconv.Atoi(m[1])
+		key = m[2]
+	}
+	detail := "parse settings file: "
+	if line > 0 {
+		detail += fmt.Sprintf("line %d: ", line)
+	}
+	if knownKeys[key] {
+		detail += key + ": "
+	}
+	return detail + "cannot decode the TOML"
+}
+
+// unknownKeyDetail returns an unknown key with its known start kept, such as
+// "calendar.[redacted]".
+func unknownKeyDetail(key toml.Key) string {
+	for i := len(key) - 1; i > 0; i-- {
+		if known := key[:i].String(); knownKeys[known] {
+			return known + "." + placeholder
+		}
+	}
+	return placeholder
+}
+
+// knownKeys holds every key that the settings file may have.
+var knownKeys = func() map[string]bool {
+	keys := map[string]bool{}
+	addKeys(reflect.TypeFor[fileSettings](), "", keys)
+	for day := range weekdayKeys {
+		keys["alarm.weekdays."+day] = true
+	}
+	return keys
+}()
+
+func addKeys(t reflect.Type, prefix string, keys map[string]bool) {
+	for f := range t.Fields() {
+		key := prefix + f.Tag.Get("toml")
+		keys[key] = true
+		if f.Type.Kind() == reflect.Struct {
+			addKeys(f.Type, key+".", keys)
+		}
+	}
 }

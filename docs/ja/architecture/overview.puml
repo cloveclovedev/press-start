@@ -17,6 +17,7 @@ package "internal" {
     [internal/platform/alsa] as alsa
     [internal/platform/google] as google
     [internal/platform/healthchecks] as hc
+    [internal/platform/voicevox] as voicevox
   }
 }
 node "Container files (read-only)" {
@@ -26,6 +27,7 @@ node "Container files (read-only)" {
 }
 cloud "Google Calendar API" as gcal
 cloud "Healthchecks.io" as hcio
+node "VOICEVOX engine\n(no route to the internet)" as engine
 
 main --> alarm : starts Poller and Scheduler
 main --> settings : loads
@@ -45,4 +47,5 @@ settings ..> monitor : Reporter
 monitor --> settings : reads the interval
 hc ..|> monitor : implements Notifier
 hc --> hcio : pings
+voicevox --> engine : audio_query, synthesis
 @enduml

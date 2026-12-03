@@ -8,7 +8,8 @@ set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 engine_image="voicevox/voicevox_engine:cpu-0.25.2"
-test_image="debian:stable-slim"
+# The digest keeps the tools of the wait loop the same on every run.
+test_image="debian:stable-slim@sha256:a64d9dbf633e2a2503afac76be521dc25d9b5765150b30d31a3914d4ae969cab"
 name="press-start-voicevox-test-$$"
 net="$name"
 engine="$name-engine"

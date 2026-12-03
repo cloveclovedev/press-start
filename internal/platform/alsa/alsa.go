@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strconv"
 	"time"
@@ -29,7 +30,7 @@ func (ExecRunner) Command(ctx context.Context, name string, args ...string) *exe
 	return exec.CommandContext(ctx, name, args...)
 }
 
-// Player sets the speaker volume and plays sound files.
+// Player sets the speaker volume and plays sound.
 type Player struct {
 	// Device is the ALSA device that mpv plays to, such as "default" or
 	// "hw:1,0".
@@ -93,12 +94,60 @@ func (p *Player) Play(ctx context.Context, file string, length time.Duration) er
 		return nil
 	}
 	if err != nil {
-		// A quiet mpv prints nothing about a sound file that it cannot play.
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && len(bytes.TrimSpace(out)) == 0 {
-			return fmt.Errorf("alsa: mpv gave no reason: %w", err)
-		}
-		return fmt.Errorf("alsa: mpv: %w: %s", err, out)
+		return mpvError(err, out)
 	}
 	return fmt.Errorf("alsa: mpv exited before the length of %v", length)
+}
+
+// PlayOnce plays audio once to its end. mpv reads audio from its standard
+// input, so that nothing is written to disk. The end of audio is a success.
+// PlayOnce returns an error when mpv fails, or when ctx ends first.
+//
+// PlayOnce can return while a Read of audio is still running. The caller
+// ends that Read when it closes audio.
+func (p *Player) PlayOnce(ctx context.Context, audio io.Reader) error {
+	// The options are those of Play without the loop. The reason for
+	// --osc=no is the same as in Play.
+	cmd := p.runner().Command(ctx, "mpv",
+		"--ao=alsa",
+		"--audio-device=alsa/"+p.Device,
+		"--no-video",
+		"--osc=no",
+		"--really-quiet",
+		"-",
+	)
+	// With audio as cmd.Stdin, Wait waits for the copy to end, so a Read
+	// that never returns would hold PlayOnce after ctx ends. The copy runs
+	// here instead, and Wait closes the pipe when mpv exits.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("alsa: play once: %w", err)
+	}
+	go func() {
+		// An error of the copy shows as an error of mpv, or mpv plays the
+		// part that it got.
+		_, _ = io.Copy(stdin, audio)
+		stdin.Close()
+	}()
+	// The pipe of the output stays open while a child of mpv holds it.
+	// WaitDelay keeps PlayOnce from waiting on it after the stop.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return fmt.Errorf("alsa: play once: %w", ctx.Err())
+	}
+	if err != nil {
+		return mpvError(err, out)
+	}
+	return nil
+}
+
+// mpvError makes the error of an mpv that failed, with its output out.
+func mpvError(err error, out []byte) error {
+	// A quiet mpv prints nothing about a sound that it cannot play.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && len(bytes.TrimSpace(out)) == 0 {
+		return fmt.Errorf("alsa: mpv gave no reason: %w", err)
+	}
+	return fmt.Errorf("alsa: mpv: %w: %s", err, out)
 }

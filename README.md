@@ -38,6 +38,9 @@ no value of the home server. Set these variables before `docker compose up`.
 | `PRESS_START_GOOGLE_CLIENT_SECRET` | yes | Host file of the Google OAuth client JSON. It is the Compose secret `google_client`. |
 | `PRESS_START_GOOGLE_TOKEN_SECRET` | yes | Host file of the Google refresh token. It is the Compose secret `google_token`. |
 | `PRESS_START_MONITOR_URL_SECRET` | yes | Host file of the Healthchecks.io ping URL. It is the Compose secret `monitor_url`. |
+| `PRESS_START_VOICEVOX_CGROUP_PARENT` | no | Parent cgroup (`cgroup_parent`) of the VOICEVOX engine. Empty: the Docker default. |
+| `PRESS_START_VOICEVOX_MEM_LIMIT` | yes | Memory limit (`mem_limit`) of the VOICEVOX engine, for example `2g`. |
+| `PRESS_START_VOICEVOX_CPUS` | yes | CPU limit (`cpus`) of the VOICEVOX engine, for example `2`. |
 
 The service runs as UID 10001 and GID 10001. The host must let this UID read
 `settings.toml` and the sound file in `PRESS_START_CONFIG_DIR`, and enter that
@@ -68,6 +71,13 @@ path, and ends with code 1.
 The project name is fixed to `press-start` in `compose.yaml`, so every copy
 of the file runs the same project.
 
+The second service, `voicevox`, runs the VOICEVOX engine
+(`voicevox/voicevox_engine:cpu-0.25.2`) for the spoken briefing. It
+publishes no port on the host. It is only on the network `voicevox`, which
+has no route to the internet (`internal: true`). `press-start` is on that
+network and on `default`, and reaches the engine at the fixed URL
+`http://voicevox:50021` in `PRESS_START_VOICEVOX_URL`.
+
 `docker compose config` stops with an error when a required variable is not
 set.
 
@@ -86,6 +96,13 @@ The command asks for `calendar.events.readonly` only. It listens on
 `127.0.0.1` on a free port for the redirect of the browser, and uses PKCE
 (proof key for code exchange). It prints the token once to standard output
 and writes it to no file.
+
+## Credits
+
+The briefing uses the voice VOICEVOX:四国めたん.
+
+- VOICEVOX terms of use: https://voicevox.hiroshiba.jp/term/
+- Terms of the voice of 四国めたん: https://zunko.jp/con_ongen_kiyaku.html
 
 ## Releases
 

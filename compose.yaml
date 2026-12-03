@@ -37,11 +37,36 @@ services:
       PRESS_START_GOOGLE_CLIENT_FILE: /run/secrets/google_client
       PRESS_START_GOOGLE_TOKEN_FILE: /run/secrets/google_token
       PRESS_START_MONITOR_URL_FILE: /run/secrets/monitor_url
+      # A fixed value: the name of the service on the network of the project.
+      PRESS_START_VOICEVOX_URL: http://voicevox:50021
     # Compose mounts each secret read-only at /run/secrets/<name>.
     secrets:
       - google_client
       - google_token
       - monitor_url
+    # "default" reaches the internet for Google Calendar and the monitor.
+    # "voicevox" reaches the speech engine.
+    networks:
+      - default
+      - voicevox
+
+  # The speech engine of the briefing. It publishes no port on the host, and
+  # its only network has no route to the internet, so the speech works
+  # without the internet by construction.
+  voicevox:
+    # A pinned release: style IDs can change between engine versions.
+    image: voicevox/voicevox_engine:cpu-0.25.2
+    restart: always
+    # Empty means the default cgroup parent of Docker.
+    cgroup_parent: ${PRESS_START_VOICEVOX_CGROUP_PARENT:-}
+    mem_limit: ${PRESS_START_VOICEVOX_MEM_LIMIT:?set the memory limit of the VOICEVOX engine}
+    cpus: ${PRESS_START_VOICEVOX_CPUS:?set the CPU limit of the VOICEVOX engine}
+    networks:
+      - voicevox
+
+networks:
+  voicevox:
+    internal: true
 
 secrets:
   google_client:

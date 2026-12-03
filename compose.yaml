@@ -54,8 +54,9 @@ services:
   # its only network has no route to the internet, so the speech works
   # without the internet by construction.
   voicevox:
-    # A pinned release: style IDs can change between engine versions.
-    image: voicevox/voicevox_engine:cpu-0.25.2
+    # A pinned release: style IDs can change between engine versions. The
+    # digest keeps the image the same when the tag is pushed again.
+    image: voicevox/voicevox_engine:cpu-0.25.2@sha256:eb8c7f46a7d01217d1ff2b6f018261faedeceded3cc756b4fbbf371791ad6c90
     restart: always
     # Empty means the default cgroup parent of Docker.
     cgroup_parent: ${PRESS_START_VOICEVOX_CGROUP_PARENT:-}

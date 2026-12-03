@@ -76,7 +76,8 @@ The second service, `voicevox`, runs the VOICEVOX engine
 publishes no port on the host. It is only on the network `voicevox`, which
 has no route to the internet (`internal: true`). `press-start` is on that
 network and on `default`, and reaches the engine at the fixed URL
-`http://voicevox:50021` in `PRESS_START_VOICEVOX_URL`.
+`http://voicevox:50021` in `PRESS_START_VOICEVOX_URL`. No code reads this
+variable yet: the wiring of the briefing uses it later.
 
 `docker compose config` stops with an error when a required variable is not
 set.

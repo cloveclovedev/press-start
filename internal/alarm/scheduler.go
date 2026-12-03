@@ -1,11 +1,15 @@
 package alarm
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"time"
 
+	"github.com/mkuri/press-start/internal/brief"
 	"github.com/mkuri/press-start/internal/core/calendar"
 	"github.com/mkuri/press-start/internal/core/monitor"
 	"github.com/mkuri/press-start/internal/core/settings"
@@ -43,10 +47,18 @@ type EventSource interface {
 	Events() []calendar.Event
 }
 
-// Player sets the speaker volume and plays the alarm sound.
+// Player sets the speaker volume, plays the alarm sound, and plays the
+// briefing once.
 type Player interface {
 	SetVolume(ctx context.Context, percent int) error
 	Play(ctx context.Context, file string, length time.Duration) error
+	PlayOnce(ctx context.Context, audio io.Reader) error
+}
+
+// Briefer prepares the briefing that follows the alarm sound.
+// *brief.Briefer is one.
+type Briefer interface {
+	Prepare(ctx context.Context, styleID int) (brief.Briefing, error)
 }
 
 // Scheduler starts the wake-up run at the wake time of each day.
@@ -56,6 +68,8 @@ type Scheduler struct {
 	// Events gives the calendar events. Nil means no events.
 	Events EventSource
 	Player Player
+	// Briefer prepares the briefing. Nil means no briefing.
+	Briefer Briefer
 	// Reporter takes the failure of an alarm sound that does not play. Nil
 	// means no reports.
 	Reporter monitor.Reporter
@@ -123,19 +137,37 @@ func (s *Scheduler) check(ctx context.Context) {
 		return
 	}
 	s.ran, s.ranDate = true, date
-	s.wakeUp(ctx, date, a)
+	s.wakeUp(ctx, date, a, current.Brief)
 }
 
 // wakeUp is the wake-up run: it sets the volume, then plays the alarm sound
-// for its length. The sound plays also when the volume cannot be set. When
-// the run ends because the service stops, the sound stopped as expected, so
-// the record is a stop and not a failure. The Reporter gets a failure of the
-// sound, which lasts until a later run plays the sound. A stop reports
-// nothing, because it tells nothing about the sound.
-func (s *Scheduler) wakeUp(ctx context.Context, date settings.Date, a settings.Alarm) {
+// for its length, then plays the briefing once. The sound plays also when the
+// volume cannot be set. When the run ends because the service stops, the
+// sound stopped as expected, so the record is a stop and not a failure. The
+// Reporter gets a failure of the sound, which lasts until a later run plays
+// the sound. A stop reports nothing, because it tells nothing about the
+// sound.
+//
+// The briefing is prepared while the sound plays, so that the speech is
+// ready when the sound ends.
+func (s *Scheduler) wakeUp(ctx context.Context, date settings.Date, a settings.Alarm, b settings.Brief) {
 	s.record(ctx, slog.LevelInfo, "alarm sound started", "date", date.String())
 	if err := s.Player.SetVolume(ctx, a.Volume); err != nil {
 		s.record(ctx, slog.LevelError, "set volume failed", "volume", a.Volume, "error", err)
+	}
+	var prepared <-chan prepareResult
+	if s.Briefer != nil {
+		prepareCtx, cancel := context.WithCancel(ctx)
+		// The cancel ends a Prepare that is still running when the run
+		// ends, so that a speech engine that does not answer leaves nothing
+		// behind.
+		defer cancel()
+		ch := make(chan prepareResult, 1)
+		go func() {
+			briefing, err := s.Briefer.Prepare(prepareCtx, b.StyleID)
+			ch <- prepareResult{briefing: briefing, err: err}
+		}()
+		prepared = ch
 	}
 	if err := s.Player.Play(ctx, a.SoundFile, a.Length); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
@@ -150,6 +182,50 @@ func (s *Scheduler) wakeUp(ctx context.Context, date settings.Date, a settings.A
 		s.Reporter.Clear(soundFailed)
 	}
 	s.record(ctx, slog.LevelInfo, "alarm sound ended", "date", date.String())
+	// After a stop of the service, nothing more plays.
+	if prepared != nil && ctx.Err() == nil {
+		s.brief(ctx, prepared, b.MaxSpeechWait)
+	}
+}
+
+// prepareResult is the result of Briefer.Prepare.
+type prepareResult struct {
+	briefing brief.Briefing
+	err      error
+}
+
+// brief waits for the prepared briefing for at most maxWait, then plays it
+// once at the volume of the alarm sound. A briefing that fails, or that is
+// not ready in time, is skipped without a retry, because a late briefing no
+// longer follows the alarm sound.
+func (s *Scheduler) brief(ctx context.Context, prepared <-chan prepareResult, maxWait time.Duration) {
+	var r prepareResult
+	select {
+	case r = <-prepared:
+	default:
+		select {
+		case r = <-prepared:
+		case <-s.Clock.After(maxWait):
+			s.record(ctx, slog.LevelError, "briefing failed", "error", fmt.Sprintf("the speech is not ready %s after the alarm sound", maxWait))
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+	if r.err != nil {
+		s.record(ctx, slog.LevelError, "briefing failed", "error", r.err)
+		return
+	}
+	s.record(ctx, slog.LevelInfo, "briefing started", "text", r.briefing.Text)
+	if err := s.Player.PlayOnce(ctx, bytes.NewReader(r.briefing.Audio)); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			s.record(ctx, slog.LevelInfo, "briefing stopped", "reason", "service stopping")
+		} else {
+			s.record(ctx, slog.LevelError, "briefing failed", "error", err)
+		}
+		return
+	}
+	s.record(ctx, slog.LevelInfo, "briefing ended")
 }
 
 // record logs msg at the time of the Clock.

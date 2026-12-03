@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"sync"
@@ -86,6 +87,11 @@ func (p *fakePlayer) Play(ctx context.Context, file string, length time.Duration
 		return p.playErrs[n-1]
 	}
 	return p.playErr
+}
+
+func (p *fakePlayer) PlayOnce(_ context.Context, _ io.Reader) error {
+	p.calls = append(p.calls, playerCall{name: "PlayOnce", at: p.clock.now})
+	return nil
 }
 
 func (p *fakePlayer) plays() []playerCall {
@@ -602,6 +608,8 @@ type bubblePlayer struct {
 }
 
 func (*bubblePlayer) SetVolume(context.Context, int) error { return nil }
+
+func (*bubblePlayer) PlayOnce(context.Context, io.Reader) error { return nil }
 
 func (p *bubblePlayer) Play(_ context.Context, _ string, length time.Duration) error {
 	p.plays = append(p.plays, p.clock.Now())

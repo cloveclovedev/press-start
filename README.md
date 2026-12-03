@@ -76,8 +76,16 @@ The second service, `voicevox`, runs the VOICEVOX engine
 publishes no port on the host. It is only on the network `voicevox`, which
 has no route to the internet (`internal: true`). `press-start` is on that
 network and on `default`, and reaches the engine at the fixed URL
-`http://voicevox:50021` in `PRESS_START_VOICEVOX_URL`. No code reads this
-variable yet: the wiring of the briefing uses it later.
+`http://voicevox:50021` in `PRESS_START_VOICEVOX_URL`. The service needs
+this variable, and stops with its name when it is missing or is not an
+`http` or `https` URL with a host.
+
+The service prepares the briefing while the alarm sound plays, and plays it
+once right after the sound, on the same speaker at the same volume. It waits
+for the speech for at most `[brief] max_speech_wait` of the settings (default
+`30s`, from `0s` to `5m`). A speech that fails, or that is not ready in time,
+records `briefing failed`, and the briefing is skipped. A briefing play
+that lasts longer than 5 minutes is stopped and recorded the same way.
 
 `docker compose config` stops with an error when a required variable is not
 set.

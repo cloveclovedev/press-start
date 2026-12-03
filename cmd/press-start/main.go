@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -25,12 +26,14 @@ import (
 	_ "time/tzdata"
 
 	"github.com/mkuri/press-start/internal/alarm"
+	"github.com/mkuri/press-start/internal/brief"
 	"github.com/mkuri/press-start/internal/core/calendar"
 	"github.com/mkuri/press-start/internal/core/monitor"
 	"github.com/mkuri/press-start/internal/core/settings"
 	"github.com/mkuri/press-start/internal/platform/alsa"
 	"github.com/mkuri/press-start/internal/platform/google"
 	"github.com/mkuri/press-start/internal/platform/healthchecks"
+	"github.com/mkuri/press-start/internal/platform/voicevox"
 )
 
 // The environment variables of the service. All are required.
@@ -47,6 +50,9 @@ const (
 	// envMonitorURLFile is the path of the file with the ping URL of the
 	// monitor. The URL holds the key of the check, so it is a secret too.
 	envMonitorURLFile = "PRESS_START_MONITOR_URL_FILE"
+	// envVoicevoxURL is the address of the VOICEVOX engine that speaks the
+	// briefing.
+	envVoicevoxURL = "PRESS_START_VOICEVOX_URL"
 	// envTZ is the time zone of the wake time. The process reads it too, but
 	// Go uses UTC without an error when the zone does not load, so run loads
 	// it again and stops on an error.
@@ -80,6 +86,7 @@ type config struct {
 	clientFile   string
 	tokenFile    string
 	monitorFile  string
+	voicevoxURL  string
 	location     *time.Location
 }
 
@@ -89,18 +96,22 @@ type newPlayerFunc func(cfg config) alarm.Player
 // newSourceFunc makes the calendar source from the config.
 type newSourceFunc func(cfg config) calendar.Source
 
+// newSpeechFunc makes the speech of the briefing from the config.
+type newSpeechFunc func(cfg config) brief.Speech
+
 // deps makes the parts of the service that touch the outside, so that a test
 // can replace them.
 type deps struct {
 	clock     alarm.Clock
 	newPlayer newPlayerFunc
 	newSource newSourceFunc
+	newSpeech newSpeechFunc
 }
 
 // run reads the environment and runs the calendar poller, the scheduler, and
 // the monitor until ctx ends. It returns nil when ctx ends.
 func run(ctx context.Context, getenv func(string) string, stdout io.Writer) error {
-	return runWith(ctx, getenv, stdout, deps{clock: alarm.SystemClock{}, newPlayer: newALSAPlayer, newSource: newGoogleSource})
+	return runWith(ctx, getenv, stdout, deps{clock: alarm.SystemClock{}, newPlayer: newALSAPlayer, newSource: newGoogleSource, newSpeech: newVoicevoxSpeech})
 }
 
 func newALSAPlayer(cfg config) alarm.Player {
@@ -109,6 +120,10 @@ func newALSAPlayer(cfg config) alarm.Player {
 
 func newGoogleSource(cfg config) calendar.Source {
 	return google.NewCalendarSource(cfg.clientFile, cfg.tokenFile)
+}
+
+func newVoicevoxSpeech(cfg config) brief.Speech {
+	return &voicevox.Client{BaseURL: cfg.voicevoxURL}
 }
 
 // runWith runs the service with the parts that d makes. The calendar source
@@ -166,6 +181,7 @@ func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, 
 		Settings: store,
 		Events:   poller,
 		Player:   d.newPlayer(cfg),
+		Briefer:  &brief.Briefer{Speech: d.newSpeech(cfg)},
 		Reporter: reporter,
 		Logger:   logger,
 		Location: cfg.location,
@@ -220,7 +236,8 @@ func newNotifier(path string) (*healthchecks.Client, error) {
 }
 
 // readConfig reads the variables and loads the time zone of TZ. Its error
-// names each missing variable, or TZ when the zone does not load.
+// names each missing variable, PRESS_START_VOICEVOX_URL when it is not an
+// http or https URL with a host, or TZ when the zone does not load.
 func readConfig(getenv func(string) string) (config, error) {
 	var missing []string
 	get := func(name string) string {
@@ -238,10 +255,16 @@ func readConfig(getenv func(string) string) (config, error) {
 		clientFile:   get(envGoogleClientFile),
 		tokenFile:    get(envGoogleTokenFile),
 		monitorFile:  get(envMonitorURLFile),
+		voicevoxURL:  get(envVoicevoxURL),
 	}
 	tz := get(envTZ)
 	if len(missing) > 0 {
 		return config{}, fmt.Errorf("missing environment variables: %s", strings.Join(missing, ", "))
+	}
+	// A wrong address would fail every briefing in silence, so it stops the
+	// service at start, as a missing variable does.
+	if u, err := url.Parse(cfg.voicevoxURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return config{}, fmt.Errorf("%s is not an http or https URL with a host", envVoicevoxURL)
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {

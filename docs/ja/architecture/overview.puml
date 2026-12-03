@@ -37,9 +37,12 @@ main --> google : calendar source
 main --> monitorURL : reads the ping URL once
 main --> hc : builds the client
 main --> monitor : runs Monitor, passes the Reporter
+main --> brief : builds the Briefer with the speech
+main --> voicevox : speech
 alarm --> settings : reads
 alarm --> calendar : Source, Event
 alarm ..> monitor : Reporter
+alarm --> brief : Prepare during the sound
 google ..|> calendar : implements Source
 google --> secrets : reads for a new access token
 google --> gcal : Events.List
@@ -49,5 +52,5 @@ monitor --> settings : reads the interval
 hc ..|> monitor : implements Notifier
 hc --> hcio : pings
 voicevox --> engine : audio_query, synthesis
-voicevox ..|> brief : implements Speech (not wired yet)
+voicevox ..|> brief : implements Speech
 @enduml

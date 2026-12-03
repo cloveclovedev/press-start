@@ -47,11 +47,22 @@ const DefaultMonitorInterval = 5 * time.Minute
 // monitor service takes at most 5 notifications of one check per minute.
 const MinMonitorGap = 12 * time.Second
 
+// DefaultStyleID is the voice of the briefing when the file sets none:
+// Shikoku Metan, style "amaama", in the pinned VOICEVOX engine.
+const DefaultStyleID = 0
+
 // Settings holds the checked contents of the settings file.
 type Settings struct {
 	Alarm    Alarm
 	Calendar Calendar
 	Monitor  Monitor
+	Brief    Brief
+}
+
+// Brief holds how the briefing is spoken.
+type Brief struct {
+	// StyleID is the voice of the speech engine. It is 0 or more.
+	StyleID int
 }
 
 // Monitor holds how press-start notifies the external monitor.
@@ -114,6 +125,11 @@ type fileSettings struct {
 	Alarm    fileAlarm    `toml:"alarm"`
 	Calendar fileCalendar `toml:"calendar"`
 	Monitor  fileMonitor  `toml:"monitor"`
+	Brief    fileBrief    `toml:"brief"`
+}
+
+type fileBrief struct {
+	StyleID *int `toml:"style_id"`
 }
 
 type fileMonitor struct {
@@ -286,7 +302,15 @@ func Parse(data []byte) (Settings, error) {
 		mon.Interval = d
 	}
 
-	return Settings{Alarm: a, Calendar: c, Monitor: mon}, nil
+	b := Brief{StyleID: DefaultStyleID}
+	if f.Brief.StyleID != nil {
+		if id := *f.Brief.StyleID; id < 0 {
+			return Settings{}, wrong("brief.style_id: "+placeholder+" is not 0 or more", fmt.Errorf("brief.style_id: %d is not 0 or more", id))
+		}
+		b.StyleID = *f.Brief.StyleID
+	}
+
+	return Settings{Alarm: a, Calendar: c, Monitor: mon, Brief: b}, nil
 }
 
 // badSetting is the reason of the only error of parseAlarmSetting, after the

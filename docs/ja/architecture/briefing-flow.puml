@@ -1,0 +1,33 @@
+@startuml briefing-flow
+title Briefing flow of one wake-up run
+skinparam shadowing false
+
+participant "Scheduler\n(internal/alarm)" as sched
+participant "Player\n(internal/platform/alsa)" as player
+participant "Briefer\n(internal/brief)" as briefer
+participant "Speech\n(internal/platform/voicevox)" as speech
+
+sched -> player : SetVolume(alarm.volume)
+sched ->> briefer : Prepare(brief.style_id)\nin a goroutine
+activate briefer
+briefer -> speech : Synthesize(text)
+sched -> player : Play(sound, alarm.length)
+activate player
+speech --> briefer : WAV
+briefer -->> sched : Briefing (text, WAV)
+deactivate briefer
+player --> sched : sound ends
+deactivate player
+
+alt service stopped during the sound
+  sched -> sched : no briefing
+else Briefing ready within brief.max_speech_wait
+  sched -> sched : record "briefing started" (text)
+  sched -> player : PlayOnce(WAV)
+  player --> sched : end
+  sched -> sched : record "briefing ended"
+else speech failed, or not ready in time
+  sched ->x briefer : cancel Prepare
+  sched -> sched : record "briefing failed" (error)
+end
+@enduml

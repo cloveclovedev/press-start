@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="380" viewBox="0 0 960 380" font-family="sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c62828"/></marker>
+  </defs>
+  <rect width="960" height="380" fill="#fff"/>
+  <text x="200" y="28" font-size="16" font-weight="bold" text-anchor="middle">Before</text>
+  <text x="660" y="28" font-size="16" font-weight="bold" text-anchor="middle">After</text>
+  <line x1="430" y1="10" x2="430" y2="370" stroke="#999" stroke-dasharray="4"/>
+
+  <!-- Before -->
+  <rect x="120" y="50" width="160" height="40" fill="#eee" stroke="#333"/>
+  <text x="200" y="75" text-anchor="middle">cmd/press-start</text>
+  <rect x="20" y="150" width="120" height="40" fill="#eee" stroke="#333"/>
+  <text x="80" y="175" text-anchor="middle">settings Store</text>
+  <rect x="150" y="150" width="120" height="40" fill="#eee" stroke="#333"/>
+  <text x="210" y="175" text-anchor="middle">Poller</text>
+  <rect x="280" y="150" width="120" height="40" fill="#eee" stroke="#333"/>
+  <text x="340" y="175" text-anchor="middle">Scheduler</text>
+  <line x1="180" y1="90" x2="90" y2="148" stroke="#333" marker-end="url(#a)"/>
+  <line x1="200" y1="90" x2="210" y2="148" stroke="#333" marker-end="url(#a)"/>
+  <line x1="220" y1="90" x2="330" y2="148" stroke="#333" marker-end="url(#a)"/>
+  <rect x="70" y="260" width="130" height="40" fill="#fafafa" stroke="#999" stroke-dasharray="4"/>
+  <text x="135" y="285" text-anchor="middle" fill="#666">monitor (unused)</text>
+  <rect x="220" y="260" width="150" height="40" fill="#fafafa" stroke="#999" stroke-dasharray="4"/>
+  <text x="295" y="285" text-anchor="middle" fill="#666">healthchecks (unused)</text>
+  <text x="200" y="340" text-anchor="middle" fill="#333">Reporter is nil: failures are only log lines.</text>
+
+  <!-- After -->
+  <rect x="580" y="50" width="160" height="40" fill="#eee" stroke="#333"/>
+  <text x="660" y="75" text-anchor="middle">cmd/press-start</text>
+  <rect x="770" y="45" width="120" height="50" fill="#ffebee" stroke="#c62828" stroke-width="2"/>
+  <text x="830" y="66" text-anchor="middle" fill="#c62828">monitor_url</text>
+  <text x="830" y="84" text-anchor="middle" fill="#c62828">secret file</text>
+  <line x1="770" y1="70" x2="742" y2="70" stroke="#c62828" stroke-width="2" marker-end="url(#r)"/>
+  <rect x="450" y="150" width="120" height="40" fill="#eee" stroke="#333"/>
+  <text x="510" y="175" text-anchor="middle">settings Store</text>
+  <rect x="590" y="150" width="120" height="40" fill="#eee" stroke="#333"/>
+  <text x="650" y="175" text-anchor="middle">Poller</text>
+  <rect x="730" y="150" width="120" height="40" fill="#eee" stroke="#333"/>
+  <text x="790" y="175" text-anchor="middle">Scheduler</text>
+  <line x1="640" y1="90" x2="520" y2="148" stroke="#333" marker-end="url(#a)"/>
+  <line x1="660" y1="90" x2="650" y2="148" stroke="#333" marker-end="url(#a)"/>
+  <line x1="680" y1="90" x2="780" y2="148" stroke="#333" marker-end="url(#a)"/>
+  <rect x="580" y="250" width="160" height="40" fill="#ffebee" stroke="#c62828" stroke-width="2"/>
+  <text x="660" y="275" text-anchor="middle" fill="#c62828">Monitor (goroutine)</text>
+  <line x1="510" y1="190" x2="600" y2="248" stroke="#c62828" stroke-width="2" marker-end="url(#r)"/>
+  <line x1="650" y1="190" x2="655" y2="248" stroke="#c62828" stroke-width="2" marker-end="url(#r)"/>
+  <line x1="790" y1="190" x2="715" y2="248" stroke="#c62828" stroke-width="2" marker-end="url(#r)"/>
+  <text x="790" y="230" fill="#c62828">Reporter</text>
+  <rect x="580" y="320" width="160" height="40" fill="#ffebee" stroke="#c62828" stroke-width="2"/>
+  <text x="660" y="345" text-anchor="middle" fill="#c62828">healthchecks Client</text>
+  <line x1="660" y1="290" x2="660" y2="318" stroke="#c62828" stroke-width="2" marker-end="url(#r)"/>
+  <text x="760" y="345" fill="#333">pings Healthchecks.io</text>
+  <text x="450" y="320" fill="#333">URL unreadable:</text>
+  <text x="450" y="338" fill="#333">log, no Monitor</text>
+</svg>

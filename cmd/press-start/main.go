@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -235,7 +236,8 @@ func newNotifier(path string) (*healthchecks.Client, error) {
 }
 
 // readConfig reads the variables and loads the time zone of TZ. Its error
-// names each missing variable, or TZ when the zone does not load.
+// names each missing variable, PRESS_START_VOICEVOX_URL when it is not an
+// http or https URL with a host, or TZ when the zone does not load.
 func readConfig(getenv func(string) string) (config, error) {
 	var missing []string
 	get := func(name string) string {
@@ -258,6 +260,11 @@ func readConfig(getenv func(string) string) (config, error) {
 	tz := get(envTZ)
 	if len(missing) > 0 {
 		return config{}, fmt.Errorf("missing environment variables: %s", strings.Join(missing, ", "))
+	}
+	// A wrong address would fail every briefing in silence, so it stops the
+	// service at start, as a missing variable does.
+	if u, err := url.Parse(cfg.voicevoxURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return config{}, fmt.Errorf("%s is not an http or https URL with a host", envVoicevoxURL)
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {

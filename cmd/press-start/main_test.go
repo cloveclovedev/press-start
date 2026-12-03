@@ -175,6 +175,19 @@ func TestRunFailsWhenSettingsDoNotLoad(t *testing.T) {
 	}
 }
 
+func TestRunFailsOnWrongVoicevoxURL(t *testing.T) {
+	for _, value := range []string{"voicevox:50021", "ftp://voicevox:50021", "http://", "http://voicevox:50021/%zz"} {
+		t.Run(value, func(t *testing.T) {
+			vars := validEnv(writeSettings(t))
+			vars[envVoicevoxURL] = value
+			err := runWith(context.Background(), env(vars), &syncBuffer{}, fakeDeps)
+			if err == nil || !strings.Contains(err.Error(), envVoicevoxURL) {
+				t.Fatalf("run = %v, want an error that names %s", err, envVoicevoxURL)
+			}
+		})
+	}
+}
+
 func TestRunFailsOnUnknownTimeZone(t *testing.T) {
 	vars := validEnv(writeSettings(t))
 	vars[envTZ] = "Asia/Tokio"

@@ -30,6 +30,9 @@ calendars = ["primary", "team@example.com"]
 
 [monitor]
 interval = "90s"
+
+[brief]
+style_id = 3
 `
 
 func TestParseValid(t *testing.T) {
@@ -58,6 +61,9 @@ func TestParseValid(t *testing.T) {
 	}
 	if s.Monitor.Interval != 90*time.Second {
 		t.Errorf("Monitor.Interval = %v, want 1m30s", s.Monitor.Interval)
+	}
+	if s.Brief.StyleID != 3 {
+		t.Errorf("Brief.StyleID = %d, want 3", s.Brief.StyleID)
 	}
 
 	wantWeekdays := [7]AlarmSetting{
@@ -102,6 +108,11 @@ func TestParseDefaultLength(t *testing.T) {
 	}
 	if s.Monitor.Interval != 5*time.Minute {
 		t.Errorf("Monitor.Interval = %v, want 5m0s", s.Monitor.Interval)
+	}
+	// Style 0 is Shikoku Metan, style "amaama", in GET /speakers of
+	// voicevox/voicevox_engine:cpu-0.25.2.
+	if s.Brief.StyleID != 0 {
+		t.Errorf("Brief.StyleID = %d, want 0", s.Brief.StyleID)
 	}
 	if s.Alarm.Weekdays != [7]AlarmSetting{} {
 		t.Errorf("Weekdays = %+v, want all off", s.Alarm.Weekdays)
@@ -171,6 +182,9 @@ func TestParseInvalid(t *testing.T) {
 		{"empty calendar ID", base + "[calendar]\ncalendars = [\"primary\", \"\"]\n", "calendar.calendars[1]", "calendar.calendars[1]: empty calendar ID"},
 		{"calendars not a list", base + "[calendar]\ncalendars = \"primary\"\n", "calendars", "parse settings file: line 5: calendar.calendars: cannot decode the TOML"},
 		{"unknown calendar key", base + "[calendar]\nlead = \"5m\"\n", "calendar.lead", "unknown key calendar.[redacted]"},
+		{"negative style id", base + "[brief]\nstyle_id = -1\n", "brief.style_id", "brief.style_id: [redacted] is not 0 or more"},
+		{"style id not an integer", base + "[brief]\nstyle_id = \"zero\"\n", "brief.style_id", "parse settings file: line 5: brief.style_id: cannot decode the TOML"},
+		{"unknown brief key", base + "[brief]\nvoice = 1\n", "brief.voice", "unknown key brief.[redacted]"},
 		{"missing volume", "[alarm]\nsound_file = \"a.mp3\"\n", "alarm.volume", "alarm.volume: missing"},
 		{"volume too high", "[alarm]\nsound_file = \"a.mp3\"\nvolume = 101\n", "alarm.volume", "alarm.volume: [redacted] is not from 0 to 100"},
 		{"volume too low", "[alarm]\nsound_file = \"a.mp3\"\nvolume = -1\n", "alarm.volume", "alarm.volume: [redacted] is not from 0 to 100"},

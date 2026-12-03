@@ -24,6 +24,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/mkuri/press-start/internal/alarm"
+	"github.com/mkuri/press-start/internal/core/calendar"
 	"github.com/mkuri/press-start/internal/core/settings"
 	"github.com/mkuri/press-start/internal/platform/alsa"
 	"github.com/mkuri/press-start/internal/platform/google"
@@ -35,6 +36,11 @@ const (
 	envALSADevice   = "PRESS_START_ALSA_DEVICE"
 	envMixerCard    = "PRESS_START_ALSA_MIXER_CARD"
 	envMixerControl = "PRESS_START_ALSA_MIXER_CONTROL"
+	// The paths of the OAuth client JSON file and of the refresh token file.
+	// The secrets come in as files, so that no secret value is in the
+	// environment of the process.
+	envGoogleClientFile = "PRESS_START_GOOGLE_CLIENT_FILE"
+	envGoogleTokenFile  = "PRESS_START_GOOGLE_TOKEN_FILE"
 	// envTZ is the time zone of the wake time. The process reads it too, but
 	// Go uses UTC without an error when the zone does not load, so run loads
 	// it again and stops on an error.
@@ -65,21 +71,46 @@ type config struct {
 	alsaDevice   string
 	mixerCard    string
 	mixerControl string
+	clientFile   string
+	tokenFile    string
 	location     *time.Location
 }
 
 // newPlayerFunc makes the player of the alarm sound from the config.
 type newPlayerFunc func(cfg config) alarm.Player
 
-// run reads the environment and runs the scheduler until ctx ends. It returns
-// nil when ctx ends.
-func run(ctx context.Context, getenv func(string) string, stdout io.Writer) error {
-	return runWith(ctx, getenv, stdout, func(cfg config) alarm.Player {
-		return &alsa.Player{Device: cfg.alsaDevice, Card: cfg.mixerCard, Control: cfg.mixerControl}
-	})
+// newSourceFunc makes the calendar source from the config.
+type newSourceFunc func(cfg config) calendar.Source
+
+// deps makes the parts of the service that touch the outside, so that a test
+// can replace them.
+type deps struct {
+	clock     alarm.Clock
+	newPlayer newPlayerFunc
+	newSource newSourceFunc
 }
 
-func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, newPlayer newPlayerFunc) error {
+// run reads the environment and runs the calendar poller and the scheduler
+// until ctx ends. It returns
+// nil when ctx ends.
+func run(ctx context.Context, getenv func(string) string, stdout io.Writer) error {
+	return runWith(ctx, getenv, stdout, deps{clock: alarm.SystemClock{}, newPlayer: newALSAPlayer, newSource: newGoogleSource})
+}
+
+func newALSAPlayer(cfg config) alarm.Player {
+	return &alsa.Player{Device: cfg.alsaDevice, Card: cfg.mixerCard, Control: cfg.mixerControl}
+}
+
+func newGoogleSource(cfg config) calendar.Source {
+	return google.NewCalendarSource(cfg.clientFile, cfg.tokenFile)
+}
+
+// runWith runs the service with the parts that d makes. The calendar source
+// reads the secret files when it needs a new access token, also after each
+// failed read, so a secret file that is missing or wrong is a failed calendar
+// read and does not stop the service: the wake
+// time then comes from the last events, or from the alarm setting only.
+func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, d deps) error {
 	cfg, err := readConfig(getenv)
 	if err != nil {
 		return err
@@ -89,15 +120,36 @@ func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, 
 	if err != nil {
 		return fmt.Errorf("load settings: %w", err)
 	}
-	s := &alarm.Scheduler{
-		Clock:    alarm.SystemClock{},
+	poller := &alarm.Poller{
+		Clock:    d.clock,
 		Settings: store,
-		Player:   newPlayer(cfg),
+		Source:   d.newSource(cfg),
 		Logger:   logger,
 		Location: cfg.location,
 	}
-	if err := s.Run(ctx); err != nil && !errors.Is(err, ctx.Err()) {
+	s := &alarm.Scheduler{
+		Clock:    d.clock,
+		Settings: store,
+		Events:   poller,
+		Player:   d.newPlayer(cfg),
+		Logger:   logger,
+		Location: cfg.location,
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pollerDone := make(chan error, 1)
+	go func() { pollerDone <- poller.Run(ctx) }()
+	err = s.Run(ctx)
+	// The poller stops with the scheduler, and runWith returns after the
+	// poller, so that no record follows the return.
+	cancel()
+	pollErr := <-pollerDone
+	if err != nil && !errors.Is(err, ctx.Err()) {
 		return err
+	}
+	if pollErr != nil && !errors.Is(pollErr, ctx.Err()) {
+		return pollErr
 	}
 	return nil
 }
@@ -118,6 +170,8 @@ func readConfig(getenv func(string) string) (config, error) {
 		alsaDevice:   get(envALSADevice),
 		mixerCard:    get(envMixerCard),
 		mixerControl: get(envMixerControl),
+		clientFile:   get(envGoogleClientFile),
+		tokenFile:    get(envGoogleTokenFile),
 	}
 	tz := get(envTZ)
 	if len(missing) > 0 {

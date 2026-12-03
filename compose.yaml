@@ -33,3 +33,16 @@ services:
       PRESS_START_ALSA_MIXER_CARD: ${PRESS_START_ALSA_MIXER_CARD:?set the ALSA card of amixer}
       PRESS_START_ALSA_MIXER_CONTROL: ${PRESS_START_ALSA_MIXER_CONTROL:?set the mixer control of amixer}
       TZ: ${TZ:?set the time zone of the wake time}
+      # The paths of the secrets, not their values.
+      PRESS_START_GOOGLE_CLIENT_FILE: /run/secrets/google_client
+      PRESS_START_GOOGLE_TOKEN_FILE: /run/secrets/google_token
+    # Compose mounts each secret read-only at /run/secrets/<name>.
+    secrets:
+      - google_client
+      - google_token
+
+secrets:
+  google_client:
+    file: ${PRESS_START_GOOGLE_CLIENT_SECRET:?set the host file of the Google OAuth client JSON}
+  google_token:
+    file: ${PRESS_START_GOOGLE_TOKEN_SECRET:?set the host file of the Google refresh token}

@@ -35,11 +35,24 @@ no value of the home server. Set these variables before `docker compose up`.
 | `PRESS_START_ALSA_MIXER_CARD` | yes | ALSA card of `amixer -c`. |
 | `PRESS_START_ALSA_MIXER_CONTROL` | yes | Mixer control that `amixer` sets. |
 | `TZ` | yes | Time zone of the wake time. |
+| `PRESS_START_GOOGLE_CLIENT_SECRET` | yes | Host file of the Google OAuth client JSON. It is the Compose secret `google_client`. |
+| `PRESS_START_GOOGLE_TOKEN_SECRET` | yes | Host file of the Google refresh token. It is the Compose secret `google_token`. |
 
 The service runs as UID 10001 and GID 10001. The host must let this UID read
 `settings.toml` and the sound file in `PRESS_START_CONFIG_DIR`, and enter that
 directory (the `x` permission), for example with mode `0755` on the directory
 and `0644` on the files.
+
+Compose mounts each secret read-only at `/run/secrets/<name>`, and gives the
+service only the paths, in `PRESS_START_GOOGLE_CLIENT_FILE` and
+`PRESS_START_GOOGLE_TOKEN_FILE`. No secret value is in the environment. The
+host must let UID 10001 read both secret files. Both host files must exist,
+or `docker compose up` does not start the container. The service reads the
+files when it needs a new access token (about once an hour), and after each
+failed calendar read. A file in the container that is unreadable or wrong
+does not stop the service: it records `calendar read failed`, decides the wake time from the
+last events that it read (with none, from the alarm setting only), and tries
+the file again at the next read.
 
 The project name is fixed to `press-start` in `compose.yaml`, so every copy
 of the file runs the same project.

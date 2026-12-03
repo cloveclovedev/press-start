@@ -33,6 +33,7 @@ interval = "90s"
 
 [brief]
 style_id = 3
+max_speech_wait = "45s"
 `
 
 func TestParseValid(t *testing.T) {
@@ -64,6 +65,9 @@ func TestParseValid(t *testing.T) {
 	}
 	if s.Brief.StyleID != 3 {
 		t.Errorf("Brief.StyleID = %d, want 3", s.Brief.StyleID)
+	}
+	if s.Brief.MaxSpeechWait != 45*time.Second {
+		t.Errorf("Brief.MaxSpeechWait = %v, want 45s", s.Brief.MaxSpeechWait)
 	}
 
 	wantWeekdays := [7]AlarmSetting{
@@ -113,6 +117,9 @@ func TestParseDefaultLength(t *testing.T) {
 	// voicevox/voicevox_engine:cpu-0.25.2.
 	if s.Brief.StyleID != 0 {
 		t.Errorf("Brief.StyleID = %d, want 0", s.Brief.StyleID)
+	}
+	if s.Brief.MaxSpeechWait != 30*time.Second {
+		t.Errorf("Brief.MaxSpeechWait = %v, want 30s", s.Brief.MaxSpeechWait)
 	}
 	if s.Alarm.Weekdays != [7]AlarmSetting{} {
 		t.Errorf("Weekdays = %+v, want all off", s.Alarm.Weekdays)
@@ -184,6 +191,9 @@ func TestParseInvalid(t *testing.T) {
 		{"unknown calendar key", base + "[calendar]\nlead = \"5m\"\n", "calendar.lead", "unknown key calendar.[redacted]"},
 		{"negative style id", base + "[brief]\nstyle_id = -1\n", "brief.style_id", "brief.style_id: [redacted] is not 0 or more"},
 		{"style id not an integer", base + "[brief]\nstyle_id = \"zero\"\n", "brief.style_id", "parse settings file: line 5: brief.style_id: cannot decode the TOML"},
+		{"negative max speech wait", base + "[brief]\nmax_speech_wait = \"-1s\"\n", "brief.max_speech_wait", "brief.max_speech_wait: [redacted] is less than 0"},
+		{"max speech wait too long", base + "[brief]\nmax_speech_wait = \"5m1s\"\n", "brief.max_speech_wait", "brief.max_speech_wait: [redacted] is more than 5m0s"},
+		{"bad max speech wait", base + "[brief]\nmax_speech_wait = \"soon\"\n", "brief.max_speech_wait", "brief.max_speech_wait: [redacted] is not a duration"},
 		{"unknown brief key", base + "[brief]\nvoice = 1\n", "brief.voice", "unknown key brief.[redacted]"},
 		{"missing volume", "[alarm]\nsound_file = \"a.mp3\"\n", "alarm.volume", "alarm.volume: missing"},
 		{"volume too high", "[alarm]\nsound_file = \"a.mp3\"\nvolume = 101\n", "alarm.volume", "alarm.volume: [redacted] is not from 0 to 100"},
@@ -204,6 +214,19 @@ func TestParseInvalid(t *testing.T) {
 				t.Errorf("detail = %q, want %q", got, tt.wantDetail)
 			}
 		})
+	}
+}
+
+func TestParseMaxSpeechWaitBounds(t *testing.T) {
+	base := "[alarm]\nsound_file = \"a.mp3\"\nvolume = 50\n[brief]\n"
+	for _, want := range []time.Duration{0, 5 * time.Minute} {
+		s, err := Parse([]byte(base + "max_speech_wait = \"" + want.String() + "\"\n"))
+		if err != nil {
+			t.Fatalf("Parse %s: %v", want, err)
+		}
+		if s.Brief.MaxSpeechWait != want {
+			t.Errorf("Brief.MaxSpeechWait = %v, want %v", s.Brief.MaxSpeechWait, want)
+		}
 	}
 }
 

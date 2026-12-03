@@ -52,6 +52,14 @@ const MinMonitorGap = 12 * time.Second
 // voicevox/voicevox_engine:cpu-0.25.2.
 const DefaultStyleID = 0
 
+// DefaultMaxSpeechWait is how long the briefing may wait for its speech after
+// the alarm sound when the file sets none.
+const DefaultMaxSpeechWait = 30 * time.Second
+
+// MaxMaxSpeechWait is the longest wait for the speech. A longer wait leaves
+// the user in silence between the alarm sound and the briefing.
+const MaxMaxSpeechWait = 5 * time.Minute
+
 // Settings holds the checked contents of the settings file.
 type Settings struct {
 	Alarm    Alarm
@@ -64,6 +72,10 @@ type Settings struct {
 type Brief struct {
 	// StyleID is the voice of the speech engine. It is 0 or more.
 	StyleID int
+	// MaxSpeechWait is how long the briefing waits for its speech after the
+	// alarm sound ends, from 0 to MaxMaxSpeechWait. A speech that is not
+	// ready then is skipped.
+	MaxSpeechWait time.Duration
 }
 
 // Monitor holds how press-start notifies the external monitor.
@@ -130,7 +142,8 @@ type fileSettings struct {
 }
 
 type fileBrief struct {
-	StyleID *int `toml:"style_id"`
+	StyleID       *int    `toml:"style_id"`
+	MaxSpeechWait *string `toml:"max_speech_wait"`
 }
 
 type fileMonitor struct {
@@ -303,12 +316,27 @@ func Parse(data []byte) (Settings, error) {
 		mon.Interval = d
 	}
 
-	b := Brief{StyleID: DefaultStyleID}
+	b := Brief{StyleID: DefaultStyleID, MaxSpeechWait: DefaultMaxSpeechWait}
 	if f.Brief.StyleID != nil {
 		if id := *f.Brief.StyleID; id < 0 {
 			return Settings{}, wrong("brief.style_id: "+placeholder+" is not 0 or more", fmt.Errorf("brief.style_id: %d is not 0 or more", id))
 		}
 		b.StyleID = *f.Brief.StyleID
+	}
+	if f.Brief.MaxSpeechWait != nil {
+		d, err := time.ParseDuration(*f.Brief.MaxSpeechWait)
+		if err != nil {
+			return Settings{}, wrong("brief.max_speech_wait: "+placeholder+" is not a duration", fmt.Errorf("brief.max_speech_wait: %w", err))
+		}
+		if d < 0 {
+			return Settings{}, wrong("brief.max_speech_wait: "+placeholder+" is less than 0",
+				fmt.Errorf("brief.max_speech_wait: %s is less than 0", d))
+		}
+		if d > MaxMaxSpeechWait {
+			return Settings{}, wrong(fmt.Sprintf("brief.max_speech_wait: %s is more than %s", placeholder, MaxMaxSpeechWait),
+				fmt.Errorf("brief.max_speech_wait: %s is more than %s", d, MaxMaxSpeechWait))
+		}
+		b.MaxSpeechWait = d
 	}
 
 	return Settings{Alarm: a, Calendar: c, Monitor: mon, Brief: b}, nil

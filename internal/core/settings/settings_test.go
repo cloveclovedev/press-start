@@ -186,7 +186,7 @@ func TestParseInvalid(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.wantKey) {
 				t.Errorf("error %q does not name %s", err, tt.wantKey)
 			}
-			if got := errorDetail(err); got != tt.wantDetail {
+			if got := ErrorDetail(err); got != tt.wantDetail {
 				t.Errorf("detail = %q, want %q", got, tt.wantDetail)
 			}
 		})
@@ -243,7 +243,7 @@ func TestLoadSoundFileNotFound(t *testing.T) {
 	if !strings.Contains(err.Error(), "alarm.sound_file") {
 		t.Errorf("error %q does not name alarm.sound_file", err)
 	}
-	if got, want := errorDetail(err), "alarm.sound_file: stat [redacted]: no such file or directory"; got != want {
+	if got, want := ErrorDetail(err), "alarm.sound_file: stat [redacted]: no such file or directory"; got != want {
 		t.Errorf("detail = %q, want %q", got, want)
 	}
 }
@@ -262,7 +262,7 @@ func TestLoadSoundFileNotRegular(t *testing.T) {
 	if !strings.Contains(err.Error(), "alarm.sound_file") {
 		t.Errorf("error %q does not name alarm.sound_file", err)
 	}
-	if got, want := errorDetail(err), "alarm.sound_file: [redacted] is not a regular file"; got != want {
+	if got, want := ErrorDetail(err), "alarm.sound_file: [redacted] is not a regular file"; got != want {
 		t.Errorf("detail = %q, want %q", got, want)
 	}
 }

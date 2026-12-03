@@ -337,9 +337,9 @@ func wrong(detail string, err error) error {
 	return &fileError{err: err, detail: detail}
 }
 
-// errorDetail returns the detail of an error of Load. The detail names only
-// the known keys and the reason.
-func errorDetail(err error) string {
+// ErrorDetail returns the detail of an error of Load. The detail names only
+// the known keys and the reason, so it can leave the home server.
+func ErrorDetail(err error) string {
 	var fe *fileError
 	if errors.As(err, &fe) {
 		return fe.detail

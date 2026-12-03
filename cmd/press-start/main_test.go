@@ -18,6 +18,7 @@ import (
 
 	"github.com/mkuri/press-start/internal/alarm"
 	"github.com/mkuri/press-start/internal/core/calendar"
+	"github.com/mkuri/press-start/internal/platform/healthchecks"
 )
 
 // syncBuffer is a bytes.Buffer that the test reads while run writes.
@@ -453,21 +454,40 @@ func TestRunKeepsRunningWhenMonitorURLIsUnreadable(t *testing.T) {
 }
 
 func TestRunReportsFirstSettingsFailureToMonitor(t *testing.T) {
-	m := startMonitor(t, nil)
-	vars := validEnv(filepath.Join(t.TempDir(), "missing.toml"))
-	vars[envMonitorURLFile] = m.urlFile
-	err := runWith(context.Background(), env(vars), &syncBuffer{}, fakeDeps)
-	if err == nil || !strings.Contains(err.Error(), "load settings") {
-		t.Fatalf("run = %v, want a load settings error", err)
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.toml")
+	if err := os.WriteFile(bad, []byte("[alarm\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	got := m.next(t)
-	if got.method != http.MethodPost || got.path != "/"+pingKey+"/fail" || got.body != "settings file unreadable" {
-		t.Fatalf("request = %s %s %q, want the failure %q", got.method, got.path, got.body, "settings file unreadable")
+	tests := map[string]struct{ path, reason string }{
+		"missing file": {filepath.Join(dir, "missing.toml"), "no such file or directory"},
+		"bad file":     {bad, "line 2"},
 	}
-	select {
-	case r := <-m.requests:
-		t.Fatalf("second request %s %s, want only one", r.method, r.path)
-	default:
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			m := startMonitor(t, nil)
+			vars := validEnv(tt.path)
+			vars[envMonitorURLFile] = m.urlFile
+			err := runWith(context.Background(), env(vars), &syncBuffer{}, fakeDeps)
+			if err == nil || !strings.Contains(err.Error(), "load settings") {
+				t.Fatalf("run = %v, want a load settings error", err)
+			}
+			got := m.next(t)
+			if got.method != http.MethodPost || got.path != "/"+pingKey+"/fail" {
+				t.Fatalf("request = %s %s, want the failure POST /%s/fail", got.method, got.path, pingKey)
+			}
+			if !strings.HasPrefix(got.body, "settings file unreadable: ") || !strings.Contains(got.body, tt.reason) {
+				t.Errorf("body = %q, want the kind settings file unreadable with the reason %q", got.body, tt.reason)
+			}
+			if strings.Contains(got.body, dir) {
+				t.Errorf("body = %q holds the path of the settings file", got.body)
+			}
+			select {
+			case r := <-m.requests:
+				t.Fatalf("second request %s %s, want only one", r.method, r.path)
+			default:
+			}
+		})
 	}
 }
 
@@ -490,11 +510,12 @@ func TestRunStopsWhenMonitorDoesNotAnswer(t *testing.T) {
 	result := make(chan error, 1)
 	go func() { result <- runWith(ctx, env(vars), &out, fakeDeps) }()
 	m.next(t)
-	// The wake-up run goes on while the monitor does not answer.
+	// The wake time is still decided while the monitor does not answer.
 	waitForLines(t, &out, result, func(lines []logLine) bool {
 		return slices.ContainsFunc(lines, isDecision("alarm setting"))
 	})
 	cancel()
+	stopped := time.Now()
 	select {
 	case err := <-result:
 		if err != nil {
@@ -502,6 +523,10 @@ func TestRunStopsWhenMonitorDoesNotAnswer(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("run did not return within 15 seconds after the context ended")
+	}
+	// Well before the timeout of the client: the request ends with ctx.
+	if took := time.Since(stopped); took > 2*time.Second {
+		t.Errorf("run returned %v after the context ended, want within 2s, before the client timeout %v", took, healthchecks.Timeout)
 	}
 }
 

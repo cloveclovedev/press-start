@@ -62,7 +62,8 @@ failure while a failure lasts. A ping URL file that is unreadable, empty, or
 not a URL does not stop the service: it records `monitor url unreadable`
 without the contents, and runs without notifications. Healthchecks.io then
 reports the silence. When the first load of the settings fails, the service
-sends the failure `settings file unreadable` and ends with code 1.
+sends the failure `settings file unreadable` with the reason, without the
+path, and ends with code 1.
 
 The project name is fixed to `press-start` in `compose.yaml`, so every copy
 of the file runs the same project.

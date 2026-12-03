@@ -186,7 +186,8 @@ func (m *Monitor) Run(ctx context.Context) error {
 }
 
 // send sends the current state. A notifier error is recorded, and the next
-// notification goes out at its planned time.
+// notification goes out at its planned time. An error after ctx ended is not
+// recorded, because the stop of the service ended the request.
 func (m *Monitor) send(ctx context.Context) {
 	m.mu.Lock()
 	lines := make([]string, 0, len(m.kinds))
@@ -212,7 +213,7 @@ func (m *Monitor) send(ctx context.Context) {
 	} else {
 		err = m.notifier.Fail(ctx, strings.Join(lines, "\n"))
 	}
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		m.record(ctx, slog.LevelError, "monitor notify failed", "error", err)
 	}
 }

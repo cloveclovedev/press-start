@@ -135,7 +135,8 @@ func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, 
 		// The service ends, so the monitor gets the failure now and not
 		// from Run. The client stops the request after its own timeout.
 		if notifier != nil {
-			if err := notifier.Fail(ctx, settingsUnreadable); err != nil {
+			body := settings.UnreadableKind + ": " + settings.ErrorDetail(err)
+			if err := notifier.Fail(ctx, body); err != nil {
 				logger.Error("monitor notify failed", "error", err)
 			}
 		}
@@ -198,11 +199,6 @@ func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, 
 	}
 	return nil
 }
-
-// settingsUnreadable is the failure that the monitor gets when the first
-// load of the settings fails. It is the kind that the settings store reports
-// later, so that the monitor shows one name for one failure.
-const settingsUnreadable = "settings file unreadable"
 
 // newNotifier reads the ping URL from the file at path, and returns the
 // client of the monitor. Its error holds neither the path nor the contents of

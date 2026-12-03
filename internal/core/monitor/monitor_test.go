@@ -426,6 +426,25 @@ func TestNothingIsSentAfterTheStop(t *testing.T) {
 	f.wantSent(success(0))
 }
 
+func TestStopDuringANotificationIsNotRecorded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The notifier fails like a request that the stop ended.
+	n := &fakeNotifier{err: context.Canceled}
+	f := newFixture(t, n)
+	close(f.clock.stop)
+	n.onSend = func() {
+		n.onSend = nil
+		cancel()
+	}
+	if err := f.monitor.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Run = %v, want context.Canceled", err)
+	}
+	if log := f.log.String(); strings.Contains(log, "monitor notify failed") {
+		t.Errorf("log = %s, want no monitor notify failed after the stop", log)
+	}
+}
+
 func TestFailureBodyHoldsTheDetails(t *testing.T) {
 	f := newFixture(t, &fakeNotifier{})
 	f.monitor.Fail("settings file unreadable", "alarm.volume: missing")

@@ -8,6 +8,7 @@ package "cmd" {
 }
 package "internal" {
   [internal/alarm\n(Scheduler, Poller)] as alarm
+  [internal/brief\n(Briefer)] as brief
   package "core" {
     [internal/core/settings] as settings
     [internal/core/calendar] as calendar
@@ -48,4 +49,5 @@ monitor --> settings : reads the interval
 hc ..|> monitor : implements Notifier
 hc --> hcio : pings
 voicevox --> engine : audio_query, synthesis
+voicevox ..> brief : fits Speech (not wired yet)
 @enduml

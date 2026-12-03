@@ -63,7 +63,7 @@ type Player interface {
 // Briefer prepares the briefing that follows the alarm sound.
 // *brief.Briefer is one.
 type Briefer interface {
-	Prepare(ctx context.Context, styleID int) (brief.Briefing, error)
+	Prepare(ctx context.Context, styleID int, events []calendar.Event, soundEnd time.Time) (brief.Briefing, error)
 }
 
 // Scheduler starts the wake-up run at the wake time of each day.
@@ -142,7 +142,9 @@ func (s *Scheduler) check(ctx context.Context) {
 		return
 	}
 	s.ran, s.ranDate = true, date
-	s.wakeUp(ctx, date, a, current.Brief)
+	// The sound starts now, also when the wake time is in the past, so the
+	// minutes of the briefing count from now.
+	s.wakeUp(ctx, date, a, current.Brief, countedEvents(date, s.Location, events, now), now.Add(a.Length))
 }
 
 // wakeUp is the wake-up run: it sets the volume, then plays the alarm sound
@@ -154,8 +156,10 @@ func (s *Scheduler) check(ctx context.Context) {
 // sound.
 //
 // The briefing is prepared while the sound plays, so that the speech is
-// ready when the sound ends.
-func (s *Scheduler) wakeUp(ctx context.Context, date settings.Date, a settings.Alarm, b settings.Brief) {
+// ready when the sound ends. It tells about the first of events, the counted
+// events of date, with the minutes left at soundEnd, the planned end of the
+// sound.
+func (s *Scheduler) wakeUp(ctx context.Context, date settings.Date, a settings.Alarm, b settings.Brief, events []calendar.Event, soundEnd time.Time) {
 	s.record(ctx, slog.LevelInfo, "alarm sound started", "date", date.String())
 	if err := s.Player.SetVolume(ctx, a.Volume); err != nil {
 		s.record(ctx, slog.LevelError, "set volume failed", "volume", a.Volume, "error", err)
@@ -169,7 +173,7 @@ func (s *Scheduler) wakeUp(ctx context.Context, date settings.Date, a settings.A
 		defer cancel()
 		ch := make(chan prepareResult, 1)
 		go func() {
-			briefing, err := s.Briefer.Prepare(prepareCtx, b.StyleID)
+			briefing, err := s.Briefer.Prepare(prepareCtx, b.StyleID, events, soundEnd)
 			ch <- prepareResult{briefing: briefing, err: err}
 		}()
 		prepared = ch

@@ -2,6 +2,7 @@
 package alarm
 
 import (
+	"slices"
 	"time"
 
 	"github.com/mkuri/press-start/internal/core/calendar"
@@ -62,11 +63,21 @@ func WakeTime(date settings.Date, loc *time.Location, a settings.Alarm, events [
 
 // firstEvent returns the start of the earliest counted event of date.
 func firstEvent(date settings.Date, loc *time.Location, events []calendar.Event, now time.Time) (time.Time, bool) {
+	counted := countedEvents(date, loc, events, now)
+	if len(counted) == 0 {
+		return time.Time{}, false
+	}
+	return counted[0].Start, true
+}
+
+// countedEvents returns the counted events of date at now, in the order of
+// their start. The wake time and the briefing both use it, so that the
+// briefing tells about the event that decided the wake time.
+func countedEvents(date settings.Date, loc *time.Location, events []calendar.Event, now time.Time) []calendar.Event {
 	dayStart := time.Date(date.Year, date.Month, date.Day, 0, 0, 0, 0, loc)
 	from := dayStart.Add(countedFrom)
 	to := time.Date(date.Year, date.Month, date.Day+1, 0, 0, 0, 0, loc)
-	var first time.Time
-	found := false
+	var counted []calendar.Event
 	for _, e := range events {
 		if e.AllDay || e.Declined || e.Free {
 			continue
@@ -77,9 +88,8 @@ func firstEvent(date settings.Date, loc *time.Location, events []calendar.Event,
 		if now.Sub(e.Start) >= staleAfter {
 			continue
 		}
-		if !found || e.Start.Before(first) {
-			first, found = e.Start, true
-		}
+		counted = append(counted, e)
 	}
-	return first, found
+	slices.SortStableFunc(counted, func(a, b calendar.Event) int { return a.Start.Compare(b.Start) })
+	return counted
 }

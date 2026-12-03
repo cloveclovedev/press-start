@@ -1,0 +1,6 @@
+おはようございます。
+{{- if .Title}}最初の予定は、{{.Hour}}時{{if .Minute}}{{.Minute}}分{{end}}からの「{{.Title}}」です。
+{{- else}}最初の予定は、{{.Hour}}時{{if .Minute}}{{.Minute}}分{{end}}からです。{{end}}
+{{- if .Started}}{{if .MinutesAgo}}{{.MinutesAgo}}分前に始まっています。{{else}}今、始まったところです。{{end}}
+{{- else if .MinutesLeft}}開始まで、あと{{.MinutesLeft}}分です。
+{{- else}}まもなく始まります。{{end}}

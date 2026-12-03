@@ -11,6 +11,9 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+	"time"
+
+	"github.com/mkuri/press-start/internal/core/calendar"
 )
 
 //go:embed templates/*.tmpl
@@ -20,6 +23,41 @@ var templates = template.Must(template.New("").Option("missingkey=error").ParseF
 
 // noEventTemplate is the text of a day without an event that counts.
 const noEventTemplate = "no_event.tmpl"
+
+// firstEventTemplate is the text of a day with a counted event.
+const firstEventTemplate = "first_event.tmpl"
+
+// firstEventData is the data of firstEventTemplate.
+type firstEventData struct {
+	// Hour and Minute are the start of the first event.
+	Hour, Minute int
+	// Title is the title of the first event.
+	Title string
+	// Started is true when the first event starts before the planned end
+	// of the alarm sound.
+	Started bool
+	// MinutesLeft is the whole minutes from the planned end of the alarm
+	// sound to the start, when the event has not started.
+	MinutesLeft int
+	// MinutesAgo is the whole minutes from the start to the planned end of
+	// the alarm sound, when the event has started.
+	MinutesAgo int
+}
+
+// newFirstEventData returns the data of first, told at soundEnd. The start
+// is in the location of soundEnd. The minutes are rounded down, so that the
+// briefing never promises more time than is left.
+func newFirstEventData(first calendar.Event, soundEnd time.Time) firstEventData {
+	start := first.Start.In(soundEnd.Location())
+	d := firstEventData{Hour: start.Hour(), Minute: start.Minute(), Title: first.Title}
+	if left := start.Sub(soundEnd); left >= 0 {
+		d.MinutesLeft = int(left / time.Minute)
+	} else {
+		d.Started = true
+		d.MinutesAgo = int(-left / time.Minute)
+	}
+	return d
+}
 
 // Speech turns a Japanese text into audio. The speech adapter implements it.
 type Speech interface {
@@ -40,16 +78,25 @@ type Briefer struct {
 	Speech Speech
 }
 
-// Prepare makes the briefing of a day without an event that counts, and its
-// speech with the voice styleID.
-func (b *Briefer) Prepare(ctx context.Context, styleID int) (Briefing, error) {
-	text, err := render(noEventTemplate, nil)
+// Prepare makes the briefing and its speech with the voice styleID. events
+// are the counted events of the day, in the order of their start. soundEnd is
+// the planned end of the alarm sound, in the time zone of the wake time.
+//
+// The briefing tells the start and the title of the first event, and the
+// minutes from soundEnd to its start. Without events, it tells that the day
+// has no event.
+func (b *Briefer) Prepare(ctx context.Context, styleID int, events []calendar.Event, soundEnd time.Time) (Briefing, error) {
+	name, data := noEventTemplate, any(nil)
+	if len(events) > 0 {
+		name, data = firstEventTemplate, newFirstEventData(events[0], soundEnd)
+	}
+	text, err := render(name, data)
 	if err != nil {
 		return Briefing{}, err
 	}
 	audio, err := b.Speech.Synthesize(ctx, text, styleID)
 	if err != nil {
-		// The error leaves out the text, because a later text holds the
+		// The error leaves out the text, because the text holds the
 		// contents of an event.
 		return Briefing{}, fmt.Errorf("synthesize the briefing: %w", err)
 	}

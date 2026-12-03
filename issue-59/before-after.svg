@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" font-family="sans-serif" font-size="13">
+  <rect width="760" height="300" fill="#ffffff"/>
+  <text x="170" y="24" text-anchor="middle" font-size="15" font-weight="bold">Before</text>
+  <text x="560" y="24" text-anchor="middle" font-size="15" font-weight="bold">After</text>
+  <line x1="350" y1="10" x2="350" y2="290" stroke="#999" stroke-dasharray="4 4"/>
+  <!-- Before -->
+  <rect x="20" y="40" width="300" height="120" rx="6" fill="#f2f2f2" stroke="#666"/>
+  <text x="30" y="58">network "default"</text>
+  <rect x="90" y="80" width="160" height="50" rx="6" fill="#dfe9f7" stroke="#336"/>
+  <text x="170" y="110" text-anchor="middle">press-start</text>
+  <line x1="170" y1="160" x2="170" y2="215" stroke="#333" marker-end="url(#a)"/>
+  <text x="170" y="235" text-anchor="middle">internet</text>
+  <text x="170" y="252" text-anchor="middle" font-size="11">(Google Calendar, monitor)</text>
+  <!-- After -->
+  <rect x="370" y="40" width="370" height="90" rx="6" fill="#f2f2f2" stroke="#666"/>
+  <text x="380" y="58">network "default"</text>
+  <rect x="370" y="150" width="370" height="120" rx="6" fill="#fde4e4" stroke="#c00" stroke-width="2"/>
+  <text x="380" y="168" fill="#c00">network "voicevox" (internal: true, no internet)</text>
+  <rect x="390" y="70" width="140" height="130" rx="6" fill="#dfe9f7" stroke="#336"/>
+  <text x="460" y="100" text-anchor="middle">press-start</text>
+  <text x="460" y="120" text-anchor="middle" font-size="11" fill="#c00">VOICEVOX_URL</text>
+  <rect x="580" y="190" width="140" height="60" rx="6" fill="#ffffff" stroke="#c00" stroke-width="2"/>
+  <text x="650" y="215" text-anchor="middle" fill="#c00">voicevox</text>
+  <text x="650" y="233" text-anchor="middle" font-size="11" fill="#c00">cpu-0.25.2, no ports</text>
+  <line x1="530" y1="200" x2="578" y2="215" stroke="#c00" stroke-width="2" marker-end="url(#r)"/>
+  <text x="554" y="190" text-anchor="middle" font-size="11" fill="#c00">:50021</text>
+  <line x1="600" y1="80" x2="690" y2="80" stroke="#333" marker-end="url(#a)"/>
+  <text x="700" y="84">internet</text>
+  <line x1="530" y1="80" x2="600" y2="80" stroke="#333"/>
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+    <marker id="r" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c00"/></marker>
+  </defs>
+</svg>

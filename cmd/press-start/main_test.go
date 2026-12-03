@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mkuri/press-start/internal/alarm"
+	"github.com/mkuri/press-start/internal/brief"
 	"github.com/mkuri/press-start/internal/core/calendar"
 	"github.com/mkuri/press-start/internal/platform/healthchecks"
 )
@@ -44,6 +45,7 @@ type fakePlayer struct{}
 
 func (fakePlayer) SetVolume(context.Context, int) error              { return nil }
 func (fakePlayer) Play(context.Context, string, time.Duration) error { return nil }
+func (fakePlayer) PlayOnce(context.Context, io.Reader) error         { return nil }
 
 func newFakePlayer(config) alarm.Player { return fakePlayer{} }
 
@@ -68,8 +70,18 @@ type fastClock struct{ alarm.SystemClock }
 
 func (fastClock) After(d time.Duration) <-chan time.Time { return time.After(d / 1000) }
 
-// fakeDeps plays nothing and reads a calendar without events.
-var fakeDeps = deps{clock: fastClock{}, newPlayer: newFakePlayer, newSource: noEvents}
+// fakeSpeech returns a fixed audio at once.
+type fakeSpeech struct{}
+
+func (fakeSpeech) Synthesize(context.Context, string, int) ([]byte, error) {
+	return []byte("RIFF....WAVE"), nil
+}
+
+func newFakeSpeech(config) brief.Speech { return fakeSpeech{} }
+
+// fakeDeps plays nothing, reads a calendar without events, and calls no
+// speech engine.
+var fakeDeps = deps{clock: fastClock{}, newPlayer: newFakePlayer, newSource: noEvents, newSpeech: newFakeSpeech}
 
 // writeSettings writes a valid settings file with the alarm setting 07:00 and
 // its sound file, and returns the path of the settings file.
@@ -114,11 +126,13 @@ func validEnv(settingsPath string) map[string]string {
 		envGoogleTokenFile:  "token",
 		// No such file: the service runs without notifications.
 		envMonitorURLFile: "monitor-url",
+		// The fake speech of the tests calls no engine.
+		envVoicevoxURL: "http://voicevox:50021",
 	}
 }
 
 func TestRunNamesEachMissingVariable(t *testing.T) {
-	names := []string{envSettings, envALSADevice, envMixerCard, envMixerControl, envTZ, envGoogleClientFile, envGoogleTokenFile, envMonitorURLFile}
+	names := []string{envSettings, envALSADevice, envMixerCard, envMixerControl, envTZ, envGoogleClientFile, envGoogleTokenFile, envMonitorURLFile, envVoicevoxURL}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			vars := validEnv(writeSettings(t))

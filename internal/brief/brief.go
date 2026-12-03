@@ -36,25 +36,40 @@ type firstEventData struct {
 	// Started is true when the first event starts before the planned end
 	// of the alarm sound.
 	Started bool
-	// MinutesLeft is the whole minutes from the planned end of the alarm
-	// sound to the start, when the event has not started.
-	MinutesLeft int
-	// MinutesAgo is the whole minutes from the start to the planned end of
-	// the alarm sound, when the event has started.
-	MinutesAgo int
+	// Left is the time from the planned end of the alarm sound to the
+	// start, when the event has not started.
+	Left span
+	// Ago is the time from the start to the planned end of the alarm
+	// sound, when the event has started.
+	Ago span
 }
 
+// span is a time in whole hours and minutes. A long time is easier to
+// follow in hours and minutes than in minutes only.
+type span struct {
+	Hours, Minutes int
+}
+
+// newSpan returns d in whole minutes, rounded down, so that the briefing
+// never promises more time than is left.
+func newSpan(d time.Duration) span {
+	m := int(d / time.Minute)
+	return span{Hours: m / 60, Minutes: m % 60}
+}
+
+// Any is true when the span holds at least one minute.
+func (s span) Any() bool { return s.Hours > 0 || s.Minutes > 0 }
+
 // newFirstEventData returns the data of first, told at soundEnd. The start
-// is in the location of soundEnd. The minutes are rounded down, so that the
-// briefing never promises more time than is left.
+// is in the location of soundEnd.
 func newFirstEventData(first calendar.Event, soundEnd time.Time) firstEventData {
 	start := first.Start.In(soundEnd.Location())
 	d := firstEventData{Hour: start.Hour(), Minute: start.Minute(), Title: first.Title}
 	if left := start.Sub(soundEnd); left >= 0 {
-		d.MinutesLeft = int(left / time.Minute)
+		d.Left = newSpan(left)
 	} else {
 		d.Started = true
-		d.MinutesAgo = int(-left / time.Minute)
+		d.Ago = newSpan(-left)
 	}
 	return d
 }

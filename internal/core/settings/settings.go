@@ -48,7 +48,8 @@ const DefaultMonitorInterval = 5 * time.Minute
 const MinMonitorGap = 12 * time.Second
 
 // DefaultStyleID is the voice of the briefing when the file sets none:
-// Shikoku Metan, style "amaama", in the pinned VOICEVOX engine.
+// Shikoku Metan, style "amaama", in GET /speakers of
+// voicevox/voicevox_engine:cpu-0.25.2.
 const DefaultStyleID = 0
 
 // Settings holds the checked contents of the settings file.

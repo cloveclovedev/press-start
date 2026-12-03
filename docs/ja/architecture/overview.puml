@@ -49,5 +49,5 @@ monitor --> settings : reads the interval
 hc ..|> monitor : implements Notifier
 hc --> hcio : pings
 voicevox --> engine : audio_query, synthesis
-voicevox ..> brief : fits Speech (not wired yet)
+voicevox ..|> brief : implements Speech (not wired yet)
 @enduml

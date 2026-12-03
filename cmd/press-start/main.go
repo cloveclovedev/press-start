@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -25,9 +26,11 @@ import (
 
 	"github.com/mkuri/press-start/internal/alarm"
 	"github.com/mkuri/press-start/internal/core/calendar"
+	"github.com/mkuri/press-start/internal/core/monitor"
 	"github.com/mkuri/press-start/internal/core/settings"
 	"github.com/mkuri/press-start/internal/platform/alsa"
 	"github.com/mkuri/press-start/internal/platform/google"
+	"github.com/mkuri/press-start/internal/platform/healthchecks"
 )
 
 // The environment variables of the service. All are required.
@@ -41,6 +44,9 @@ const (
 	// environment of the process.
 	envGoogleClientFile = "PRESS_START_GOOGLE_CLIENT_FILE"
 	envGoogleTokenFile  = "PRESS_START_GOOGLE_TOKEN_FILE"
+	// envMonitorURLFile is the path of the file with the ping URL of the
+	// monitor. The URL holds the key of the check, so it is a secret too.
+	envMonitorURLFile = "PRESS_START_MONITOR_URL_FILE"
 	// envTZ is the time zone of the wake time. The process reads it too, but
 	// Go uses UTC without an error when the zone does not load, so run loads
 	// it again and stops on an error.
@@ -73,6 +79,7 @@ type config struct {
 	mixerControl string
 	clientFile   string
 	tokenFile    string
+	monitorFile  string
 	location     *time.Location
 }
 
@@ -90,9 +97,8 @@ type deps struct {
 	newSource newSourceFunc
 }
 
-// run reads the environment and runs the calendar poller and the scheduler
-// until ctx ends. It returns
-// nil when ctx ends.
+// run reads the environment and runs the calendar poller, the scheduler, and
+// the monitor until ctx ends. It returns nil when ctx ends.
 func run(ctx context.Context, getenv func(string) string, stdout io.Writer) error {
 	return runWith(ctx, getenv, stdout, deps{clock: alarm.SystemClock{}, newPlayer: newALSAPlayer, newSource: newGoogleSource})
 }
@@ -110,20 +116,47 @@ func newGoogleSource(cfg config) calendar.Source {
 // failed read, so a secret file that is missing or wrong is a failed calendar
 // read and does not stop the service: the wake
 // time then comes from the last events, or from the alarm setting only.
+//
+// A ping URL file that cannot be read does not stop the service either. The
+// service then runs without notifications, and the monitor reports the
+// silence.
 func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, d deps) error {
 	cfg, err := readConfig(getenv)
 	if err != nil {
 		return err
 	}
 	logger := slog.New(slog.NewJSONHandler(stdout, nil))
+	notifier, err := newNotifier(cfg.monitorFile)
+	if err != nil {
+		logger.Error("monitor url unreadable", "error", err)
+	}
 	store, err := settings.NewStore(cfg.settingsPath, logger)
 	if err != nil {
+		// The service ends, so the monitor gets the failure now and not
+		// from Run. The client stops the request after its own timeout.
+		if notifier != nil {
+			if err := notifier.Fail(ctx, settingsUnreadable); err != nil {
+				logger.Error("monitor notify failed", "error", err)
+			}
+		}
 		return fmt.Errorf("load settings: %w", err)
+	}
+	// reporter stays a nil interface without a notifier, so that the parts
+	// report nothing.
+	var (
+		reporter monitor.Reporter
+		mon      *monitor.Monitor
+	)
+	if notifier != nil {
+		mon = monitor.New(d.clock, store, notifier, logger)
+		reporter = mon
+		store.SetReporter(mon)
 	}
 	poller := &alarm.Poller{
 		Clock:    d.clock,
 		Settings: store,
 		Source:   d.newSource(cfg),
+		Reporter: reporter,
 		Logger:   logger,
 		Location: cfg.location,
 	}
@@ -132,6 +165,7 @@ func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, 
 		Settings: store,
 		Events:   poller,
 		Player:   d.newPlayer(cfg),
+		Reporter: reporter,
 		Logger:   logger,
 		Location: cfg.location,
 	}
@@ -140,11 +174,22 @@ func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, 
 	defer cancel()
 	pollerDone := make(chan error, 1)
 	go func() { pollerDone <- poller.Run(ctx) }()
+	monitorDone := make(chan struct{})
+	go func() {
+		defer close(monitorDone)
+		if mon != nil {
+			// Run returns only ctx.Err(), and a stop is no failure.
+			_ = mon.Run(ctx)
+		}
+	}()
 	err = s.Run(ctx)
-	// The poller stops with the scheduler, and runWith returns after the
-	// poller, so that no record follows the return.
+	// The poller and the monitor stop with the scheduler, and runWith
+	// returns after them, so that no record follows the return. A request
+	// to the monitor ends with ctx, so a monitor that does not answer does
+	// not hold up the stop.
 	cancel()
 	pollErr := <-pollerDone
+	<-monitorDone
 	if err != nil && !errors.Is(err, ctx.Err()) {
 		return err
 	}
@@ -152,6 +197,30 @@ func runWith(ctx context.Context, getenv func(string) string, stdout io.Writer, 
 		return pollErr
 	}
 	return nil
+}
+
+// settingsUnreadable is the failure that the monitor gets when the first
+// load of the settings fails. It is the kind that the settings store reports
+// later, so that the monitor shows one name for one failure.
+const settingsUnreadable = "settings file unreadable"
+
+// newNotifier reads the ping URL from the file at path, and returns the
+// client of the monitor. Its error holds neither the path nor the contents of
+// the file, because the contents are the key of the check.
+func newNotifier(path string) (*healthchecks.Client, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return nil, fmt.Errorf("read the ping URL file: %w", err)
+	}
+	// A secret file can end with a newline.
+	if strings.TrimSpace(string(data)) == "" {
+		return nil, errors.New("the ping URL file is empty")
+	}
+	return healthchecks.New(string(data))
 }
 
 // readConfig reads the variables and loads the time zone of TZ. Its error
@@ -172,6 +241,7 @@ func readConfig(getenv func(string) string) (config, error) {
 		mixerControl: get(envMixerControl),
 		clientFile:   get(envGoogleClientFile),
 		tokenFile:    get(envGoogleTokenFile),
+		monitorFile:  get(envMonitorURLFile),
 	}
 	tz := get(envTZ)
 	if len(missing) > 0 {

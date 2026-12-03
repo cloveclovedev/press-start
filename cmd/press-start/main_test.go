@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,11 +111,13 @@ func validEnv(settingsPath string) map[string]string {
 		// The fake sources of the tests do not read the files.
 		envGoogleClientFile: "client.json",
 		envGoogleTokenFile:  "token",
+		// No such file: the service runs without notifications.
+		envMonitorURLFile: "monitor-url",
 	}
 }
 
 func TestRunNamesEachMissingVariable(t *testing.T) {
-	names := []string{envSettings, envALSADevice, envMixerCard, envMixerControl, envTZ, envGoogleClientFile, envGoogleTokenFile}
+	names := []string{envSettings, envALSADevice, envMixerCard, envMixerControl, envTZ, envGoogleClientFile, envGoogleTokenFile, envMonitorURLFile}
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			vars := validEnv(writeSettings(t))
@@ -272,7 +277,7 @@ func runUntilWakeTime(t *testing.T, vars map[string]string) string {
 	lines := runUntil(t, vars, fakeDeps, func(lines []logLine) bool {
 		return slices.ContainsFunc(lines, func(l logLine) bool { return l.Msg == "wake time decided" })
 	})
-	line := lines[0]
+	line := lines[slices.IndexFunc(lines, func(l logLine) bool { return l.Msg == "wake time decided" })]
 	if line.Msg != "wake time decided" || line.Date == "" || line.WakeTime == "" {
 		t.Fatalf("first line = %+v, want a wake time decided line with date and wake_time", line)
 	}
@@ -335,4 +340,185 @@ func parseLines(t *testing.T, out string) []logLine {
 		lines = append(lines, l)
 	}
 	return lines
+}
+
+// pingKey is the key of the check in the ping URL of the fake monitor.
+const pingKey = "0f6e2d1c-ping-key"
+
+// monitorRequest is one request that the fake monitor got.
+type monitorRequest struct {
+	method, path, body string
+}
+
+// fakeMonitor is an httptest server in the place of Healthchecks.io. It
+// sends each request to requests, and answers with answer.
+type fakeMonitor struct {
+	requests chan monitorRequest
+	urlFile  string
+}
+
+// startMonitor starts a fake monitor and writes its ping URL to a file. With
+// answer nil, the monitor answers 200 at once.
+func startMonitor(t *testing.T, answer http.HandlerFunc) *fakeMonitor {
+	t.Helper()
+	m := &fakeMonitor{requests: make(chan monitorRequest, 100)}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		select {
+		case m.requests <- monitorRequest{r.Method, r.URL.Path, string(body)}:
+		default:
+		}
+		if answer != nil {
+			answer(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	m.urlFile = filepath.Join(t.TempDir(), "monitor-url")
+	if err := os.WriteFile(m.urlFile, []byte(srv.URL+"/"+pingKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// next returns the next request of the monitor.
+func (m *fakeMonitor) next(t *testing.T) monitorRequest {
+	t.Helper()
+	select {
+	case r := <-m.requests:
+		return r
+	case <-time.After(10 * time.Second):
+		t.Fatal("the monitor got no request")
+		return monitorRequest{}
+	}
+}
+
+func TestRunSendsSuccessAtStart(t *testing.T) {
+	m := startMonitor(t, nil)
+	vars := validEnv(writeSettings(t))
+	vars[envMonitorURLFile] = m.urlFile
+	var got monitorRequest
+	runUntil(t, vars, fakeDeps, func(lines []logLine) bool {
+		select {
+		case got = <-m.requests:
+			return true
+		default:
+			return false
+		}
+	})
+	if got.method != http.MethodGet || got.path != "/"+pingKey {
+		t.Fatalf("request = %s %s, want the success GET /%s", got.method, got.path, pingKey)
+	}
+}
+
+func TestRunKeepsRunningWhenMonitorURLIsUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, data string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	const contents = "hc-ping.example/secret-key"
+	tests := map[string]string{
+		"missing file":   filepath.Join(dir, "missing"),
+		"directory":      dir,
+		"empty file":     write("empty", " \n"),
+		"not a ping URL": write("bad", contents+"\n"),
+	}
+	for name, path := range tests {
+		t.Run(name, func(t *testing.T) {
+			vars := validEnv(writeSettings(t))
+			vars[envMonitorURLFile] = path
+			var out syncBuffer
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- runWith(ctx, env(vars), &out, fakeDeps) }()
+			waitForLines(t, &out, result, func(lines []logLine) bool {
+				return slices.ContainsFunc(lines, func(l logLine) bool { return l.Msg == "monitor url unreadable" }) &&
+					slices.ContainsFunc(lines, isDecision("alarm setting"))
+			})
+			cancel()
+			if err := <-result; err != nil {
+				t.Fatalf("run = %v, want nil", err)
+			}
+			for _, secret := range []string{contents, "secret-key", dir} {
+				if strings.Contains(out.String(), secret) {
+					t.Errorf("record %q holds %q", out.String(), secret)
+				}
+			}
+		})
+	}
+}
+
+func TestRunReportsFirstSettingsFailureToMonitor(t *testing.T) {
+	m := startMonitor(t, nil)
+	vars := validEnv(filepath.Join(t.TempDir(), "missing.toml"))
+	vars[envMonitorURLFile] = m.urlFile
+	err := runWith(context.Background(), env(vars), &syncBuffer{}, fakeDeps)
+	if err == nil || !strings.Contains(err.Error(), "load settings") {
+		t.Fatalf("run = %v, want a load settings error", err)
+	}
+	got := m.next(t)
+	if got.method != http.MethodPost || got.path != "/"+pingKey+"/fail" || got.body != "settings file unreadable" {
+		t.Fatalf("request = %s %s %q, want the failure %q", got.method, got.path, got.body, "settings file unreadable")
+	}
+	select {
+	case r := <-m.requests:
+		t.Fatalf("second request %s %s, want only one", r.method, r.path)
+	default:
+	}
+}
+
+func TestRunStopsWhenMonitorDoesNotAnswer(t *testing.T) {
+	release := make(chan struct{})
+	m := startMonitor(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	})
+	// The server waits for its handlers when it closes, and this cleanup
+	// runs before that.
+	t.Cleanup(func() { close(release) })
+	vars := validEnv(writeSettings(t))
+	vars[envMonitorURLFile] = m.urlFile
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { result <- runWith(ctx, env(vars), &out, fakeDeps) }()
+	m.next(t)
+	// The wake-up run goes on while the monitor does not answer.
+	waitForLines(t, &out, result, func(lines []logLine) bool {
+		return slices.ContainsFunc(lines, isDecision("alarm setting"))
+	})
+	cancel()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("run = %v, want nil", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("run did not return within 15 seconds after the context ended")
+	}
+}
+
+// waitForLines waits until done takes the lines of out. runWith must still
+// run then.
+func waitForLines(t *testing.T, out *syncBuffer, result <-chan error, done func([]logLine) bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !done(parseLines(t, out.String())) {
+		select {
+		case err := <-result:
+			t.Fatalf("run = %v before the expected lines in %q", err, out.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no expected lines in %q", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

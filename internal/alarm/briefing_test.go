@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mkuri/press-start/internal/brief"
+	"github.com/mkuri/press-start/internal/core/calendar"
 	"github.com/mkuri/press-start/internal/core/settings"
 )
 
@@ -97,13 +98,17 @@ type fakeBriefer struct {
 	mu        sync.Mutex
 	started   []time.Time
 	styleIDs  []int
+	events    [][]calendar.Event
+	soundEnds []time.Time
 	cancelled []time.Time
 }
 
-func (b *fakeBriefer) Prepare(ctx context.Context, styleID int) (brief.Briefing, error) {
+func (b *fakeBriefer) Prepare(ctx context.Context, styleID int, events []calendar.Event, soundEnd time.Time) (brief.Briefing, error) {
 	b.mu.Lock()
 	b.started = append(b.started, b.clock.Now())
 	b.styleIDs = append(b.styleIDs, styleID)
+	b.events = append(b.events, events)
+	b.soundEnds = append(b.soundEnds, soundEnd)
 	b.mu.Unlock()
 	var wait <-chan time.Time
 	if !b.never {
@@ -144,24 +149,33 @@ var soundStart = at(14, 6, 30, 0)
 // synctest.Test.
 func runBriefing(t *testing.T, b settings.Brief, runFor time.Duration, setup func(cancel context.CancelFunc, p *briefPlayer, br *fakeBriefer)) briefingRun {
 	t.Helper()
+	a := alarmAt(6, 30)
+	a.Length = soundLength
+	return runBriefingWith(t, soundStart, settings.Settings{Alarm: a, Brief: b}, nil, runFor, setup)
+}
+
+// runBriefingWith runs a Scheduler in a bubble from start for runFor, with
+// the settings current. events gives the events at the time of the clock;
+// nil means no events. Call it inside synctest.Test.
+func runBriefingWith(t *testing.T, start time.Time, current settings.Settings, events func(now time.Time) []calendar.Event, runFor time.Duration, setup func(cancel context.CancelFunc, p *briefPlayer, br *fakeBriefer)) briefingRun {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	clock := newBubbleClock(soundStart)
+	clock := newBubbleClock(start)
 	player := &briefPlayer{clock: clock, playOnceTakes: 10 * time.Second}
 	briefer := &fakeBriefer{clock: clock, briefing: brief.Briefing{Text: "briefing text", Audio: []byte("RIFF....WAVE")}}
 	setup(cancel, player, briefer)
-	a := alarmAt(6, 30)
-	a.Length = soundLength
 	var log bytes.Buffer
 	s := &Scheduler{
-		Clock: clock,
-		Settings: sourceFunc(func() settings.Settings {
-			return settings.Settings{Alarm: a, Brief: b}
-		}),
+		Clock:    clock,
+		Settings: sourceFunc(func() settings.Settings { return current }),
 		Player:   player,
 		Briefer:  briefer,
 		Logger:   slog.New(slog.NewJSONHandler(&log, nil)),
 		Location: tokyo,
+	}
+	if events != nil {
+		s.Events = eventsFunc(func() []calendar.Event { return events(clock.Now()) })
 	}
 	time.AfterFunc(runFor, cancel)
 	if err := s.Run(ctx); !errors.Is(err, context.Canceled) {
@@ -426,6 +440,82 @@ func TestSchedulerStuckBriefingPlayEnds(t *testing.T) {
 		}
 		if !strings.Contains(failed.Error, context.DeadlineExceeded.Error()) {
 			t.Errorf("briefing failed error = %q, want the deadline", failed.Error)
+		}
+	})
+}
+
+func TestSchedulerBriefsCountedEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := calendar.Event{Start: at(14, 7, 0, 0), Title: "Made-up meeting"}
+		second := calendar.Event{Start: at(14, 7, 10, 0), Title: "Made-up later event"}
+		events := []calendar.Event{
+			second,
+			{Start: at(14, 6, 40, 0), Title: "Made-up declined event", Declined: true},
+			{Start: at(14, 6, 45, 0), Title: "Made-up free event", Free: true},
+			{Start: at(14, 0, 0, 0), Title: "Made-up all-day event", AllDay: true},
+			{Start: at(14, 2, 0, 0), Title: "Made-up night event"},
+			{Start: at(14, 5, 0, 0), Title: "Made-up stale event"},
+			first,
+			{Start: at(15, 6, 50, 0), Title: "Made-up event of the next day"},
+		}
+		a := alarmAt(6, 30)
+		a.Length = soundLength
+		current := settings.Settings{Alarm: a, Brief: settings.Brief{MaxSpeechWait: 30 * time.Second}}
+		r := runBriefingWith(t, soundStart, current, func(time.Time) []calendar.Event { return events }, 10*time.Minute, func(context.CancelFunc, *briefPlayer, *fakeBriefer) {})
+
+		if len(r.briefer.events) != 1 {
+			t.Fatalf("Prepare calls = %d, want 1", len(r.briefer.events))
+		}
+		if got, want := r.briefer.events[0], []calendar.Event{first, second}; !slices.Equal(got, want) {
+			t.Errorf("Prepare events = %+v, want %+v", got, want)
+		}
+		soundEnd := r.briefer.soundEnds[0]
+		if want := soundStart.Add(soundLength); !soundEnd.Equal(want) {
+			t.Errorf("Prepare soundEnd = %v, want %v", soundEnd, want)
+		}
+		if soundEnd.Location() != tokyo {
+			t.Errorf("Prepare soundEnd location = %v, want %v", soundEnd.Location(), tokyo)
+		}
+	})
+}
+
+// TestSchedulerLateRingCountsFromSoundStart checks that the minutes count
+// from the start of the sound plus its length, also when the wake time is in
+// the past when it is decided.
+func TestSchedulerLateRingCountsFromSoundStart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		added := at(14, 6, 40, 0)
+		event := calendar.Event{Start: at(14, 6, 50, 0), Title: "Made-up meeting"}
+		// No alarm setting. The event comes at 06:40, and its wake time is
+		// 06:20.
+		a := settings.Alarm{SoundFile: "alarm.mp3", Length: soundLength, Volume: 60}
+		current := settings.Settings{
+			Alarm:    a,
+			Calendar: settings.Calendar{LeadTime: 30 * time.Minute},
+			Brief:    settings.Brief{MaxSpeechWait: 30 * time.Second},
+		}
+		events := func(now time.Time) []calendar.Event {
+			if now.Before(added) {
+				return nil
+			}
+			return []calendar.Event{event}
+		}
+		r := runBriefingWith(t, at(14, 6, 0, 0), current, events, time.Hour, func(context.CancelFunc, *briefPlayer, *fakeBriefer) {})
+
+		if got, want := r.player.names(), []string{"SetVolume", "Play", "PlayOnce"}; !slices.Equal(got, want) {
+			t.Fatalf("player calls = %q, want %q", got, want)
+		}
+		if play := r.player.calls[1].at; !play.Equal(added) {
+			t.Errorf("Play at %v, want %v", play, added)
+		}
+		if len(r.briefer.soundEnds) != 1 {
+			t.Fatalf("Prepare calls = %d, want 1", len(r.briefer.soundEnds))
+		}
+		if got, want := r.briefer.soundEnds[0], added.Add(soundLength); !got.Equal(want) {
+			t.Errorf("Prepare soundEnd = %v, want %v", got, want)
+		}
+		if got, want := r.briefer.events[0], []calendar.Event{event}; !slices.Equal(got, want) {
+			t.Errorf("Prepare events = %+v, want %+v", got, want)
 		}
 	})
 }

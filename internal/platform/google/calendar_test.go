@@ -142,7 +142,7 @@ func TestCalendarSourceReadsEachListedCalendar(t *testing.T) {
 		if q.Get("singleEvents") != "true" || q.Get("orderBy") != "startTime" {
 			t.Errorf("query = %v", q)
 		}
-		if got := q.Get("fields"); got != "kind,nextPageToken,items(start,transparency,attendees(self,responseStatus))" {
+		if got := q.Get("fields"); got != "kind,nextPageToken,items(summary,start,transparency,attendees(self,responseStatus))" {
 			t.Errorf("fields = %q", got)
 		}
 		if q.Get("timeMin") != "2030-01-09T23:59:59+09:00" || q.Get("timeMax") != "2030-01-12T00:00:00+09:00" {
@@ -169,6 +169,7 @@ func TestCalendarSourceMarksEvents(t *testing.T) {
 		want calendar.Event
 	}{
 		"plain":             {`{` + start + `}`, calendar.Event{Start: nine}},
+		"title":             {`{` + start + `,"summary":"Made-up meeting"}`, calendar.Event{Start: nine, Title: "Made-up meeting"}},
 		"other time zone":   {`{"start":{"dateTime":"2030-01-10T00:00:00Z"}}`, calendar.Event{Start: nine}},
 		"all-day":           {`{"start":{"date":"2030-01-10"}}`, calendar.Event{Start: from, AllDay: true}},
 		"free":              {`{` + start + `,"transparency":"transparent"}`, calendar.Event{Start: nine, Free: true}},

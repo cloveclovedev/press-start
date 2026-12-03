@@ -1,0 +1,7 @@
+{{- define "span"}}{{if .Hours}}{{.Hours}}時間{{end}}{{if .Minutes}}{{.Minutes}}分{{end}}{{end -}}
+おはようございます。
+{{- if .Title}}最初の予定は、{{.Hour}}時{{if .Minute}}{{.Minute}}分{{end}}からの「{{.Title}}」です。
+{{- else}}最初の予定は、{{.Hour}}時{{if .Minute}}{{.Minute}}分{{end}}からです。{{end}}
+{{- if .Started}}{{if .Ago.Any}}{{template "span" .Ago}}前に始まっています。{{else}}今、始まったところです。{{end}}
+{{- else if .Left.Any}}開始まで、あと{{template "span" .Left}}です。
+{{- else}}まもなく始まります。{{end}}

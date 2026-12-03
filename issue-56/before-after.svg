@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="360" viewBox="0 0 900 360" font-family="sans-serif" font-size="14">
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+    <marker id="r" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#d32f2f"/></marker>
+  </defs>
+  <rect width="900" height="360" fill="#fff"/>
+  <text x="200" y="28" text-anchor="middle" font-weight="bold" font-size="16">Before</text>
+  <text x="660" y="28" text-anchor="middle" font-weight="bold" font-size="16">After</text>
+  <line x1="420" y1="10" x2="420" y2="350" stroke="#999" stroke-dasharray="6,6"/>
+
+  <!-- Before -->
+  <rect x="40" y="60" width="320" height="56" rx="4" fill="#f1f1f1" stroke="#333"/>
+  <text x="200" y="84" text-anchor="middle">internal/core/settings</text>
+  <text x="200" y="104" text-anchor="middle" font-size="12">[alarm] [calendar] [monitor]</text>
+  <rect x="40" y="170" width="320" height="56" rx="4" fill="#f1f1f1" stroke="#333"/>
+  <text x="200" y="194" text-anchor="middle">internal/platform/voicevox</text>
+  <text x="200" y="214" text-anchor="middle" font-size="12">Synthesize(text, styleID): not called</text>
+  <text x="200" y="290" text-anchor="middle" font-size="13" fill="#555">No briefing text, no voice setting</text>
+
+  <!-- After -->
+  <rect x="460" y="60" width="400" height="56" rx="4" fill="#f1f1f1" stroke="#333"/>
+  <text x="660" y="84" text-anchor="middle">internal/core/settings</text>
+  <text x="660" y="104" text-anchor="middle" font-size="12">[alarm] [calendar] [monitor] <tspan fill="#d32f2f" font-weight="bold">[brief] style_id (default 0)</tspan></text>
+
+  <rect x="460" y="150" width="190" height="70" rx="4" fill="#ffebee" stroke="#d32f2f" stroke-width="2"/>
+  <text x="555" y="176" text-anchor="middle" fill="#d32f2f">internal/brief</text>
+  <text x="555" y="196" text-anchor="middle" font-size="12" fill="#d32f2f">Briefer.Prepare</text>
+  <text x="555" y="212" text-anchor="middle" font-size="12" fill="#d32f2f">(ctx, styleID)</text>
+
+  <rect x="690" y="150" width="170" height="70" rx="4" fill="#ffebee" stroke="#d32f2f" stroke-width="2"/>
+  <text x="775" y="176" text-anchor="middle" fill="#d32f2f">templates/</text>
+  <text x="775" y="196" text-anchor="middle" font-size="12" fill="#d32f2f">no_event.tmpl</text>
+  <text x="775" y="212" text-anchor="middle" font-size="12" fill="#d32f2f">(Japanese text)</text>
+  <line x1="690" y1="185" x2="652" y2="185" stroke="#d32f2f" stroke-width="2" marker-end="url(#r)"/>
+  <text x="671" y="242" text-anchor="middle" font-size="11" fill="#d32f2f">go:embed</text>
+
+  <rect x="460" y="270" width="190" height="56" rx="4" fill="#ffebee" stroke="#d32f2f" stroke-width="2"/>
+  <text x="555" y="294" text-anchor="middle" fill="#d32f2f">Speech interface</text>
+  <text x="555" y="312" text-anchor="middle" font-size="12" fill="#d32f2f">Synthesize(text, styleID)</text>
+  <line x1="555" y1="220" x2="555" y2="268" stroke="#d32f2f" stroke-width="2" marker-end="url(#r)"/>
+  <text x="565" y="250" font-size="11" fill="#d32f2f">text, styleID</text>
+
+  <rect x="690" y="270" width="170" height="56" rx="4" fill="#f1f1f1" stroke="#333"/>
+  <text x="775" y="294" text-anchor="middle">internal/platform/</text>
+  <text x="775" y="312" text-anchor="middle">voicevox</text>
+  <line x1="690" y1="298" x2="652" y2="298" stroke="#333" stroke-dasharray="5,4" marker-end="url(#a)"/>
+  <text x="671" y="345" text-anchor="middle" font-size="11" fill="#555">fits, not wired yet</text>
+</svg>

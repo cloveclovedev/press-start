@@ -18,6 +18,8 @@ type Event struct {
 	// Start is when the event starts. For an all-day event, it is the start
 	// of its first day.
 	Start time.Time
+	// Title is the title of the event. It is empty when the event has none.
+	Title string
 	// AllDay is true for an event without a start time of day.
 	AllDay bool
 	// Declined is true when the user declined the event.

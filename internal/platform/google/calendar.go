@@ -136,8 +136,8 @@ func readCalendar(ctx context.Context, svc *calendarapi.Service, id string, from
 		// length that starts exactly at from.
 		TimeMin(from.Add(-time.Second).Format(time.RFC3339)).
 		TimeMax(to.Format(time.RFC3339)).
-		// The titles and the other content stay at Google.
-		Fields("kind", "nextPageToken", "items(start,transparency,attendees(self,responseStatus))").
+		// The briefing reads the title. The other content stays at Google.
+		Fields("kind", "nextPageToken", "items(summary,start,transparency,attendees(self,responseStatus))").
 		Pages(ctx, func(page *calendarapi.Events) error {
 			// The answer "null" gives a nil page.
 			if page == nil || page.Kind != "calendar#events" {
@@ -171,6 +171,7 @@ func toEvent(item *calendarapi.Event, loc *time.Location) (calendar.Event, error
 		return calendar.Event{}, errStart
 	}
 	e := calendar.Event{
+		Title:  item.Summary,
 		AllDay: item.Start.DateTime == "" && item.Start.Date != "",
 		Declined: slices.ContainsFunc(item.Attendees, func(a *calendarapi.EventAttendee) bool {
 			return a != nil && a.Self && a.ResponseStatus == "declined"

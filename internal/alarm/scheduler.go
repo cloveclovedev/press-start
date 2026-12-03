@@ -18,6 +18,11 @@ import (
 // CheckInterval is how often the scheduler decides the wake time.
 const CheckInterval = 15 * time.Second
 
+// briefingPlayLimit is the longest time that the briefing plays. The speech
+// is finite, so only a stuck player reaches it, and a stuck player must not
+// hold up the alarm of the next day.
+const briefingPlayLimit = 5 * time.Minute
+
 // soundFailed is the kind of the failure of an alarm sound that does not play.
 const soundFailed = "alarm sound failed"
 
@@ -195,9 +200,9 @@ type prepareResult struct {
 }
 
 // brief waits for the prepared briefing for at most maxWait, then plays it
-// once at the volume of the alarm sound. A briefing that fails, or that is
-// not ready in time, is skipped without a retry, because a late briefing no
-// longer follows the alarm sound.
+// once at the volume of the alarm sound. A briefing that fails, that is not
+// ready in time, or that plays longer than briefingPlayLimit, is skipped
+// without a retry, because a late briefing no longer follows the alarm sound.
 func (s *Scheduler) brief(ctx context.Context, prepared <-chan prepareResult, maxWait time.Duration) {
 	var r prepareResult
 	select {
@@ -209,6 +214,7 @@ func (s *Scheduler) brief(ctx context.Context, prepared <-chan prepareResult, ma
 			s.record(ctx, slog.LevelError, "briefing failed", "error", fmt.Sprintf("the speech is not ready %s after the alarm sound", maxWait))
 			return
 		case <-ctx.Done():
+			s.record(ctx, slog.LevelInfo, "briefing stopped", "reason", "service stopping")
 			return
 		}
 	}
@@ -217,7 +223,9 @@ func (s *Scheduler) brief(ctx context.Context, prepared <-chan prepareResult, ma
 		return
 	}
 	s.record(ctx, slog.LevelInfo, "briefing started", "text", r.briefing.Text)
-	if err := s.Player.PlayOnce(ctx, bytes.NewReader(r.briefing.Audio)); err != nil {
+	playCtx, cancel := context.WithTimeout(ctx, briefingPlayLimit)
+	defer cancel()
+	if err := s.Player.PlayOnce(playCtx, bytes.NewReader(r.briefing.Audio)); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
 			s.record(ctx, slog.LevelInfo, "briefing stopped", "reason", "service stopping")
 		} else {

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -31,14 +32,17 @@ type briefCall struct {
 	audio string
 }
 
-// briefPlayer takes the length of the sound on the fake time of a bubble.
-// PlayOnce takes playOnceTakes. With stopInPlay, Play stops the service in
-// the middle of the sound.
+// briefPlayer takes the length of the sound on the fake time of a bubble,
+// then returns playErr. PlayOnce takes playOnceTakes. With stopInPlay, Play
+// stops the service in the middle of the sound. With playOnceStuck, PlayOnce
+// returns only when its ctx ends, as a stuck mpv.
 type briefPlayer struct {
 	clock         Clock
 	stopInPlay    context.CancelFunc
+	playErr       error
 	playOnceErr   error
 	playOnceTakes time.Duration
+	playOnceStuck bool
 	calls         []briefCall
 }
 
@@ -55,15 +59,19 @@ func (p *briefPlayer) Play(ctx context.Context, file string, length time.Duratio
 		return fmt.Errorf("alsa: play %s: %w", file, ctx.Err())
 	}
 	time.Sleep(length)
-	return nil
+	return p.playErr
 }
 
-func (p *briefPlayer) PlayOnce(_ context.Context, audio io.Reader) error {
+func (p *briefPlayer) PlayOnce(ctx context.Context, audio io.Reader) error {
 	data, err := io.ReadAll(audio)
 	if err != nil {
 		return err
 	}
 	p.calls = append(p.calls, briefCall{name: "PlayOnce", at: p.clock.Now(), audio: string(data)})
+	if p.playOnceStuck {
+		<-ctx.Done()
+		return fmt.Errorf("alsa: play once: %w", ctx.Err())
+	}
 	time.Sleep(p.playOnceTakes)
 	return p.playOnceErr
 }
@@ -113,11 +121,12 @@ func (b *fakeBriefer) Prepare(ctx context.Context, styleID int) (brief.Briefing,
 }
 
 type briefLine struct {
-	Time  time.Time `json:"time"`
-	Level string    `json:"level"`
-	Msg   string    `json:"msg"`
-	Text  string    `json:"text"`
-	Error string    `json:"error"`
+	Time   time.Time `json:"time"`
+	Level  string    `json:"level"`
+	Msg    string    `json:"msg"`
+	Text   string    `json:"text"`
+	Error  string    `json:"error"`
+	Reason string    `json:"reason"`
 }
 
 // briefingRun is the result of runBriefing.
@@ -346,6 +355,77 @@ func TestSchedulerStopDuringSoundPlaysNoBriefing(t *testing.T) {
 		want := []string{"alarm sound started", "alarm sound stopped", "alarm sound ended"}
 		if got := r.msgs(); !slices.Equal(got, want) {
 			t.Errorf("records = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestSchedulerPlaysBriefingAfterFailedSound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := settings.Brief{MaxSpeechWait: 30 * time.Second}
+		r := runBriefing(t, b, 10*time.Minute, func(_ context.CancelFunc, p *briefPlayer, br *fakeBriefer) {
+			p.playErr = errors.New("mpv exited")
+			br.takes = 20 * time.Second
+		})
+		if got, want := r.player.names(), []string{"SetVolume", "Play", "PlayOnce"}; !slices.Equal(got, want) {
+			t.Errorf("player calls = %q, want %q", got, want)
+		}
+		want := []string{"alarm sound started", "play failed", "alarm sound ended", "briefing started", "briefing ended"}
+		if got := r.msgs(); !slices.Equal(got, want) {
+			t.Errorf("records = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestSchedulerStopDuringBriefingRecordsStop(t *testing.T) {
+	tests := []struct {
+		name string
+		// runFor is the time from the start of the sound to the stop.
+		runFor    time.Duration
+		never     bool
+		wantCalls []string
+	}{
+		{"stop during the wait", soundLength + 10*time.Second, true, []string{"SetVolume", "Play"}},
+		{"stop during the play", soundLength + 20*time.Second, false, []string{"SetVolume", "Play", "PlayOnce"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := settings.Brief{MaxSpeechWait: 30 * time.Second}
+				r := runBriefing(t, b, tt.runFor, func(_ context.CancelFunc, p *briefPlayer, br *fakeBriefer) {
+					p.playOnceStuck = true
+					br.never, br.takes = tt.never, 20*time.Second
+				})
+				if got := r.player.names(); !slices.Equal(got, tt.wantCalls) {
+					t.Errorf("player calls = %q, want %q", got, tt.wantCalls)
+				}
+				stopped := r.line(t, "briefing stopped")
+				if !stopped.Time.Equal(soundStart.Add(tt.runFor)) || stopped.Reason != "service stopping" {
+					t.Errorf("briefing stopped = %+v, want at %v with reason service stopping", stopped, soundStart.Add(tt.runFor))
+				}
+				if got := r.msgs(); slices.Contains(got, "briefing failed") || slices.Contains(got, "briefing ended") {
+					t.Errorf("records = %q, want no briefing failed and no briefing ended", got)
+				}
+			})
+		})
+	}
+}
+
+func TestSchedulerStuckBriefingPlayEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := settings.Brief{MaxSpeechWait: 30 * time.Second}
+		// The run ends 1 second after the limit, so a wakeUp that still
+		// waits for the player records nothing in time.
+		runFor := soundLength + briefingPlayLimit + time.Second
+		r := runBriefing(t, b, runFor, func(_ context.CancelFunc, p *briefPlayer, br *fakeBriefer) {
+			p.playOnceStuck = true
+			br.takes = 20 * time.Second
+		})
+		failed := r.line(t, "briefing failed")
+		if want := soundStart.Add(soundLength + briefingPlayLimit); !failed.Time.Equal(want) {
+			t.Errorf("briefing failed at %v, want %v", failed.Time, want)
+		}
+		if !strings.Contains(failed.Error, context.DeadlineExceeded.Error()) {
+			t.Errorf("briefing failed error = %q, want the deadline", failed.Error)
 		}
 	})
 }

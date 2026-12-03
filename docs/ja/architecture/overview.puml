@@ -22,13 +22,18 @@ package "internal" {
 node "Container files (read-only)" {
   file "/config/settings.toml" as settingsFile
   file "/run/secrets/google_client\n/run/secrets/google_token" as secrets
+  file "/run/secrets/monitor_url" as monitorURL
 }
 cloud "Google Calendar API" as gcal
+cloud "Healthchecks.io" as hcio
 
 main --> alarm : starts Poller and Scheduler
 main --> settings : loads
 main --> alsa : player
 main --> google : calendar source
+main --> monitorURL : reads the ping URL once
+main --> hc : builds the client
+main --> monitor : runs Monitor, passes the Reporter
 alarm --> settings : reads
 alarm --> calendar : Source, Event
 alarm ..> monitor : Reporter
@@ -36,5 +41,8 @@ google ..|> calendar : implements Source
 google --> secrets : reads for a new access token
 google --> gcal : Events.List
 settings --> settingsFile : reads
-hc ..> monitor : not wired yet
+settings ..> monitor : Reporter
+monitor --> settings : reads the interval
+hc ..|> monitor : implements Notifier
+hc --> hcio : pings
 @enduml

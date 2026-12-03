@@ -37,6 +37,7 @@ no value of the home server. Set these variables before `docker compose up`.
 | `TZ` | yes | Time zone of the wake time. |
 | `PRESS_START_GOOGLE_CLIENT_SECRET` | yes | Host file of the Google OAuth client JSON. It is the Compose secret `google_client`. |
 | `PRESS_START_GOOGLE_TOKEN_SECRET` | yes | Host file of the Google refresh token. It is the Compose secret `google_token`. |
+| `PRESS_START_MONITOR_URL_SECRET` | yes | Host file of the Healthchecks.io ping URL. It is the Compose secret `monitor_url`. |
 
 The service runs as UID 10001 and GID 10001. The host must let this UID read
 `settings.toml` and the sound file in `PRESS_START_CONFIG_DIR`, and enter that
@@ -44,15 +45,25 @@ directory (the `x` permission), for example with mode `0755` on the directory
 and `0644` on the files.
 
 Compose mounts each secret read-only at `/run/secrets/<name>`, and gives the
-service only the paths, in `PRESS_START_GOOGLE_CLIENT_FILE` and
-`PRESS_START_GOOGLE_TOKEN_FILE`. No secret value is in the environment. The
-host must let UID 10001 read both secret files. Both host files must exist,
-or `docker compose up` does not start the container. The service reads the
+service only the paths, in `PRESS_START_GOOGLE_CLIENT_FILE`,
+`PRESS_START_GOOGLE_TOKEN_FILE`, and `PRESS_START_MONITOR_URL_FILE`. No
+secret value is in the environment. The host must let UID 10001 read the
+secret files. Every host file must exist, or `docker compose up` does not
+start the container. The service reads the two Google
 files when it needs a new access token (about once an hour), and after each
-failed calendar read. A file in the container that is unreadable or wrong
+failed calendar read. A Google file in the container that is unreadable or wrong
 does not stop the service: it records `calendar read failed`, decides the wake time from the
 last events that it read (with none, from the alarm setting only), and tries
 the file again at the next read.
+
+The service reads the ping URL of the monitor once at start. It sends a
+success at start and at each `[monitor] interval` of the settings, or a
+failure while a failure lasts. A ping URL file that is unreadable, empty, or
+not a URL does not stop the service: it records `monitor url unreadable`
+without the contents, and runs without notifications. Healthchecks.io then
+reports the silence. When the first load of the settings fails, the service
+sends the failure `settings file unreadable` with the reason, without the
+path, and ends with code 1.
 
 The project name is fixed to `press-start` in `compose.yaml`, so every copy
 of the file runs the same project.

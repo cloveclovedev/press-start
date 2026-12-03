@@ -36,13 +36,18 @@ services:
       # The paths of the secrets, not their values.
       PRESS_START_GOOGLE_CLIENT_FILE: /run/secrets/google_client
       PRESS_START_GOOGLE_TOKEN_FILE: /run/secrets/google_token
+      PRESS_START_MONITOR_URL_FILE: /run/secrets/monitor_url
     # Compose mounts each secret read-only at /run/secrets/<name>.
     secrets:
       - google_client
       - google_token
+      - monitor_url
 
 secrets:
   google_client:
     file: ${PRESS_START_GOOGLE_CLIENT_SECRET:?set the host file of the Google OAuth client JSON}
   google_token:
     file: ${PRESS_START_GOOGLE_TOKEN_SECRET:?set the host file of the Google refresh token}
+  # The ping URL of the monitor holds the key of the check.
+  monitor_url:
+    file: ${PRESS_START_MONITOR_URL_SECRET:?set the host file of the monitor ping URL}

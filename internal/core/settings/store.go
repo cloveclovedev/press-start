@@ -5,9 +5,10 @@ import (
 	"sync"
 )
 
-// unreadableKind is the kind of failure that Store reports while the
-// settings file is unreadable.
-const unreadableKind = "settings file unreadable"
+// UnreadableKind is the kind of failure that Store reports while the
+// settings file is unreadable. The service reports the same kind when the
+// first load fails, so that the monitor shows one name for one failure.
+const UnreadableKind = "settings file unreadable"
 
 // Reporter takes the start and the end of a failure. A monitor.Reporter is
 // one. The monitor package imports this package, so this package declares
@@ -51,7 +52,7 @@ func (st *Store) SetReporter(r Reporter) {
 	defer st.mu.Unlock()
 	st.reporter = r
 	if st.unreadable && r != nil {
-		r.Fail(unreadableKind, st.detail)
+		r.Fail(UnreadableKind, st.detail)
 	}
 }
 
@@ -71,16 +72,16 @@ func (st *Store) Current() Settings {
 		if !st.unreadable {
 			st.logger.Error("settings unreadable", "path", st.path, "error", err)
 			st.unreadable = true
-			st.detail = errorDetail(err)
+			st.detail = ErrorDetail(err)
 			if st.reporter != nil {
-				st.reporter.Fail(unreadableKind, st.detail)
+				st.reporter.Fail(UnreadableKind, st.detail)
 			}
 		}
 		return st.last
 	}
 	st.last = s
 	if st.unreadable && st.reporter != nil {
-		st.reporter.Clear(unreadableKind)
+		st.reporter.Clear(UnreadableKind)
 	}
 	st.unreadable = false
 	st.detail = ""

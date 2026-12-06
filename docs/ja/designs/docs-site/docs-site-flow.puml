@@ -7,7 +7,7 @@ left to right direction
 actor "User\n(on the tailnet)" as user
 
 cloud "GitHub" {
-  [Repository\n(docs, site/)] as repo
+  [Repository\n(docs)] as repo
   [Actions workflow\n(trace, build, check)] as ci
   artifact "Artifact: site\n(static files)" as art
 }

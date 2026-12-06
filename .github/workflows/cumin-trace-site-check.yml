@@ -1,0 +1,40 @@
+name: cumin-trace site check
+
+# Builds the site on every pull request and checks its pages, for example for
+# broken links. A pull request that raises the version of cumin-trace shows
+# here whether site/custom.css and site/config.mjs still fit the new site
+# template. The site has no progress of the requirements: the workflow does
+# not run the trace.
+#
+# No path filter on pull_request. A workflow that is skipped leaves a required
+# check pending, and the pending check blocks the merge.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  cumin-trace-site-check:
+    name: cumin-trace site check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The steps need no git credentials. Keep the token out of .git/config.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs the binary of the version of the action and puts it on the PATH.
+      - uses: cloveclovedev/cumin-trace@v0.1.4
+      - name: cumin-trace site
+        run: cumin-trace site
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .cumin-trace/site/.node-version
+          cache: npm
+          cache-dependency-path: .cumin-trace/site/package-lock.json
+      - name: npm ci
+        run: npm --prefix .cumin-trace/site ci
+      # check-site builds the site, then checks the pages.
+      - name: Build and check the site
+        run: npm --prefix .cumin-trace/site run check-site

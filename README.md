@@ -11,11 +11,14 @@ The documents are in Japanese. Start at
 format of [cumin-trace](https://github.com/cloveclovedev/cumin-trace), and
 `cumin-trace check` runs on every pull request.
 
-`site/` holds the documentation site of cumin-trace (Astro and Starlight),
-with a page that shows the progress of each requirement. The `cumin-trace
-site` workflow builds it on every push to `main` and once a day, and stores
-the result as the artifact `site`. To see it locally, run `npm ci` and
-`npm run dev` in `site/`.
+The documentation site of cumin-trace (Astro and Starlight) shows the
+documents, with a page that shows the progress of each requirement.
+`cumin-trace site` writes the site template to `.cumin-trace/site/`, which git
+ignores. The `cumin-trace site` workflow builds it on every push to `main` and
+once a day, and stores the result as the artifact `site`. The `cumin-trace
+site check` workflow builds and checks it on every pull request. To see it
+locally, run `cumin-trace site`, then `npm --prefix .cumin-trace/site ci` and
+`npm --prefix .cumin-trace/site run dev`.
 
 `go check` also runs on every pull request. It runs gofmt, `go build`,
 `go vet`, and `go test`.

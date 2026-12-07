@@ -19,6 +19,6 @@ jobs:
         with:
           persist-credentials: false
       # Installs the binary of the version of the action and puts it on the PATH.
-      - uses: cloveclovedev/cumin-trace@v0.1.4
+      - uses: cloveclovedev/cumin-trace@v0.1.5
       - name: cumin-trace check
         run: cumin-trace check
